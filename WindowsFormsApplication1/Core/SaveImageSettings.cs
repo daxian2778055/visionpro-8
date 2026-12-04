@@ -157,6 +157,45 @@ namespace WindowsFormsApplication1
         }
 
         /// <summary>
+        /// ch:v1.3.64 P2-5 保存失败时按调用方提供的旧值回滚已写键，避免 INI 留下半套新配置。
+        ///   oldValues 为 null 的键视为原先不存在；回滚本身失败只记录并继续尝试其余键，最终抛出原异常。
+        /// </summary>
+        public static void SaveWithRollback(SaveImageSettings s, Action<string, string> write,
+            Func<string, string> readOldValue, Action<string> rollbackLog)
+        {
+            if (s == null || write == null) return;
+            var written = new List<string>();
+            try
+            {
+                Save(s, delegate (string key, string val)
+                {
+                    write(key, val);
+                    written.Add(key);
+                });
+            }
+            catch (Exception ex)
+            {
+                for (int i = written.Count - 1; i >= 0; i--)
+                {
+                    string key = written[i];
+                    try
+                    {
+                        string oldVal = readOldValue == null ? null : readOldValue(key);
+                        write(key, oldVal ?? "");
+                    }
+                    catch (Exception rbEx)
+                    {
+                        if (rollbackLog != null)
+                            rollbackLog("回滚 saveimage 键失败 " + key + ":" + rbEx.Message);
+                    }
+                }
+                if (rollbackLog != null)
+                    rollbackLog("存图设置保存失败，已尝试回滚 " + written.Count + " 个已写键:" + ex.Message);
+                throw;
+            }
+        }
+
+        /// <summary>
         /// ch:拼 根目录\相机目录\日期\触发字符串。相机目录为空则不留这一层。
         /// 根目录为空返回空串（调用方跳过存图并记日志）；日期格式非法时回退 yyyy-MM-dd。
         /// </summary>
@@ -185,7 +224,7 @@ namespace WindowsFormsApplication1
             if (dateSeg.Length == 0)
                 dateSeg = now.ToString(SaveImageSettings.DefaultDateFormat, CultureInfo.InvariantCulture);
 
-            string product = SanitizeSegment(folderName);
+            string product = SanitizeProductFolder(folderName);
             if (product.Length == 0) product = "未命名产品";
 
             string camDir = SanitizeSegment(cameraFolder);
@@ -328,9 +367,65 @@ namespace WindowsFormsApplication1
             }
             string r = sb.ToString().Trim().TrimEnd('.');
             if (r == "." || r == "..") return "";
+            // ch:v1.3.64 P2-4 Windows 保留设备名（含 CON.jpg 这类“保留名+扩展名”）：
+            //   不处理会导致目录创建/文件打开持续失败。统一加 "_" 前缀。
+            string stem = r;
+            int dot = stem.IndexOf('.');
+            if (dot >= 0) stem = stem.Substring(0, dot);
+            if (IsWindowsReservedName(stem))
+                r = "_" + r;
             if (r.Length > SaveImageSettings.MaxSegmentLength)
                 r = r.Substring(0, SaveImageSettings.MaxSegmentLength).Trim().TrimEnd('.');
             return r;
+        }
+
+        /// <summary>
+        /// ch:v1.3.64 P2-3 产品编码目录专用：非法字符替换/超长截断/保留名处理后追加原始编码短哈希，
+        ///   避免 A/B 与 A_B、前 72 字符相同的长编码进入同一目录。
+        ///   不能把哈希放进通用 SanitizeSegment——日期格式 yyyy/MM/dd 的清洗结果还要供清理端反解。
+        /// </summary>
+        public static string SanitizeProductFolder(string text)
+        {
+            string original = (text ?? "").Trim();
+            string safe = SanitizeSegment(original);
+            if (safe.Length == 0) return "";
+            bool changed = !string.Equals(original, safe, StringComparison.Ordinal)
+                || original.Length > SaveImageSettings.MaxSegmentLength;
+            if (!changed) return safe;
+
+            string hash = StableNameHash(original);
+            int keep = SaveImageSettings.MaxSegmentLength - hash.Length - 1;
+            if (keep < 1) keep = 1;
+            if (safe.Length > keep) safe = safe.Substring(0, keep).Trim().TrimEnd('.');
+            return (safe.Length == 0 ? "编码" : safe) + "_" + hash;
+        }
+
+        // FNV-1a 32 位：仅用于目录名消歧，不承担安全用途；8 位十六进制足够降低现场碰撞概率。
+        private static string StableNameHash(string text)
+        {
+            unchecked
+            {
+                uint hash = 2166136261;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    hash ^= text[i];
+                    hash *= 16777619;
+                }
+                return hash.ToString("X8", CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static bool IsWindowsReservedName(string stem)
+        {
+            if (stem.Length == 0) return false;
+            string upper = stem.ToUpperInvariant();
+            if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL") return true;
+            if (upper.Length == 4 && (upper.StartsWith("COM", StringComparison.Ordinal) || upper.StartsWith("LPT", StringComparison.Ordinal)))
+            {
+                char n = upper[3];
+                return n >= '1' && n <= '9';
+            }
+            return false;
         }
 
         private static string Clean(string s)
@@ -375,7 +470,7 @@ namespace WindowsFormsApplication1
         private readonly Dictionary<string, Entry> _entries =
             new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
 
-        public int GetNextSlot(string folder, int camIndex, int slots, DateTime now)
+        public int GetNextSlot(string folder, int camIndex, int slots, DateTime now, Func<int, bool> slotExists = null)
         {
             if (slots < 1) slots = 1;
             string key = (folder ?? "") + "|" + camIndex.ToString(CultureInfo.InvariantCulture);
@@ -385,6 +480,7 @@ namespace WindowsFormsApplication1
                 if (!_entries.TryGetValue(key, out e))
                 {
                     e = new Entry();
+                    e.Cursor = DetectRestoredCursor(slots, slotExists);
                     _entries[key] = e;
                 }
                 int slot = (e.Cursor % slots) + 1;
@@ -393,6 +489,27 @@ namespace WindowsFormsApplication1
                 if (_entries.Count > PruneThreshold)
                     Prune(now);
                 return slot;
+            }
+        }
+
+        // ch:v1.3.64 P2-1 软件重启后计数从 1 开始会覆盖未拍满产品的第 1 张。
+        //   首次遇到该目录时探测 1..Slots：从第一个缺失槽位继续；全部存在则回到 1（循环覆盖语义）。
+        private static int DetectRestoredCursor(int slots, Func<int, bool> slotExists)
+        {
+            if (slotExists == null) return 0;
+            try
+            {
+                bool any = false;
+                for (int s = 1; s <= slots; s++)
+                {
+                    if (slotExists(s)) { any = true; continue; }
+                    return s - 1;
+                }
+                return any ? 0 : 0;
+            }
+            catch
+            {
+                return 0; // 探测失败不阻断存图，按原行为从 1 开始
             }
         }
 
@@ -416,8 +533,23 @@ namespace WindowsFormsApplication1
             }
             for (int i = 0; i < stale.Count; i++)
                 _entries.Remove(stale[i]);
-            if (_entries.Count > PruneThreshold)
-                _entries.Clear();
+            // ch:v1.3.64 P2-2 不再 Clear() 全部活动项：超过上限说明产品目录很多，
+            //   整体清空会让仍在生产的目录槽位回到 1 并覆盖旧图。改为淘汰最旧的若干项。
+            while (_entries.Count > PruneThreshold)
+            {
+                string oldestKey = null;
+                DateTime oldest = DateTime.MaxValue;
+                foreach (KeyValuePair<string, Entry> kv in _entries)
+                {
+                    if (kv.Value.LastTouched < oldest)
+                    {
+                        oldest = kv.Value.LastTouched;
+                        oldestKey = kv.Key;
+                    }
+                }
+                if (oldestKey == null) break;
+                _entries.Remove(oldestKey);
+            }
         }
     }
 }

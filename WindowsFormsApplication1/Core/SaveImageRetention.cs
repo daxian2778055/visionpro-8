@@ -80,7 +80,13 @@ namespace WindowsFormsApplication1
                     continue;
                 }
 
-                // root\相机目录\日期
+                // ch:v1.3.64 P1-1 只有显式配置的相机目录才允许扫描其下一层日期目录。
+                //   旧实现对任意普通一级目录都下钻删除，root\备份\2020-01-01、root\资料\20260101
+                //   都会被整棵递归删除；改掉相机目录配置后的旧目录也不应继续获得删除授权。
+                if (!isCameraDir)
+                    continue;
+
+                // root\已配置相机目录\日期
                 foreach (string level2 in SafeGetDirectories(level1, log))
                 {
                     if (IsReparsePoint(level2, log)) continue;
@@ -142,11 +148,46 @@ namespace WindowsFormsApplication1
             return false;
         }
 
+        /// <summary>
+        /// ch:v1.3.64 P1-2 日期目录格式必须表达完整的“年+月+日”，且不能含时间部分。
+        ///   yyyy-MM 会把 2026-11 解析成 11-01、yyyy 会解析成 01-01，按保留天数比较可能
+        ///   把仍在保留期内的整月/整年目录递归删除。此处只接受 yyyy/MM/dd（M、d 可单字符），
+        ///   拒绝 yy、MMM、ddd、HH/mm 等粒度不足或含时间的格式。
+        /// </summary>
+        public static bool IsCompleteDayFormat(string format)
+        {
+            int yearLen = 0, monthLen = 0, dayLen = 0;
+            bool hasTime = false;
+            string f = format ?? "";
+            bool inSingleQuote = false, inDoubleQuote = false;
+            for (int i = 0; i < f.Length; i++)
+            {
+                char c = f[i];
+                if (c == '\\') { i++; continue; }
+                if (c == '\'' && !inDoubleQuote) { inSingleQuote = !inSingleQuote; continue; }
+                if (c == '"' && !inSingleQuote) { inDoubleQuote = !inDoubleQuote; continue; }
+                if (inSingleQuote || inDoubleQuote) continue;
+
+                if (c == 'y' || c == 'M' || c == 'd' || c == 'H' || c == 'h' || c == 'm'
+                    || c == 's' || c == 'f' || c == 'F' || c == 't' || c == 'K' || c == 'z')
+                {
+                    int run = 1;
+                    while (i + run < f.Length && f[i + run] == c) run++;
+                    if (c == 'y') yearLen = Math.Max(yearLen, run);
+                    else if (c == 'M') monthLen = Math.Max(monthLen, run);
+                    else if (c == 'd') dayLen = Math.Max(dayLen, run);
+                    else hasTime = true;
+                    i += run - 1;
+                }
+            }
+            return yearLen >= 4 && (monthLen == 1 || monthLen == 2) && (dayLen == 1 || dayLen == 2) && !hasTime;
+        }
+
         private static bool TryParseExact(string name, string format, out DateTime date)
         {
             date = DateTime.MinValue;
             string f = (format ?? "").Trim();
-            if (f.Length == 0) return false;
+            if (f.Length == 0 || !IsCompleteDayFormat(f)) return false;
             try
             {
                 if (!DateTime.TryParseExact(name, f, CultureInfo.InvariantCulture, DateTimeStyles.None, out date))

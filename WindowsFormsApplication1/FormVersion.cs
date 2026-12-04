@@ -10,13 +10,14 @@ namespace WindowsFormsApplication1
     public partial class FormVersion : Form
     {
         // 当前版本（与推送仓库的 git tag 一一对应）：语义化版本 + 发布日期
-        public const string AppVersion = "1.3.63";
-        public const string AppVersionDate = "2026-11-25";
+        public const string AppVersion = "1.3.64";
+        public const string AppVersionDate = "2026-12-04";
         public const string AppRepoName = "正泰 VP八相机连续海康（M4 - 加密）";
 
         // 版本时间线：与仓库 git tag 一一对应（新版本在最前）
         private static readonly string[] VersionTimeline = new string[] 
         {
+            "v1.3.64  2026-12-04  第24轮复审修复（存图清理误删/产品码串帧/慢盘积压）：①P1 清理二级目录只扫显式配置的相机目录，root\\备份\\2020-01-01 等未知目录不再被递归删除；②P1 新增 IsCompleteDayFormat，保存设置与清理解析均要求完整年月日且不含时间，拒绝 yyyy-MM/yyyy（原会补成月首/年初并删掉整月/整年）；③P1 字符串产品编码改为每相机队列，SDK 回调接受帧时出队并绑定到该帧，getrecord 只用局部快照，存图不再回读共享 triggerProductCode；背压丢帧/软触发失败同步丢弃或撤销编码，切换方案/输出模式/停止时清空，固定 triggerZifu 与离线帧保持原回退；④P1 定制存图每相机最多 4 个待写任务，满则丢当前帧并累计/限频记录，慢盘不再无限持有 ICogImage、不再让排空永久不归零；⑤P2 槽位计数超 4096 改为淘汰最旧项而非 Clear 全部；首次遇到目录按 1..Slots 现有文件恢复下一槽位（仅固定文件名模板），减少重启覆盖；⑥P2 产品编码目录清洗追加原始编码 FNV 短哈希，避免 A/B 与 A_B、超长截断碰撞；CON/NUL/COM1 等 Windows 保留名加前缀；⑦P2 INI 保存失败按旧值回滚已写键；定制存图日志按相机独立限流。新增清理/槽位/保留名/回滚等回归，单测 213/213，构建 0 error。",
             "v1.3.63  2026-11-25  相机网格尺寸自适应修复：客户反馈4相机时监控区右侧空出一大片。根因是运行中切换相机数只调 ApplyMonitorGrid 移动面板格位，ColumnStyles/RowStyles 仍是启动时旧数量（如8→4保留第三列约1/3），并非容器停靠问题。现将列/行百分比纳入 Core.MonitorGridLayout，每次重排与槽位同步设置：4相机列49.5/49.5/1、行49.5/49.5/1；2相机一行；3/4相机2×2；5/6相机2×3；7/8相机3×3；单相机跨满。新增8→4空列/空行回归及各数量百分比测试，累计194/194，构建0 error。",
             "v1.3.62  2026-11-25  相机数选择UI简化：配置页新增单一 NumericUpDown「使用相机数」1..8，替代8个可见使能按钮；原8个按钮隐藏保留作保存/兼容镜像，文字仍按1..N使用中、N+1..8屏蔽中同步，原有 INI 保存逻辑无需改动。数量变化统一走 ApplyCameraCount：推导连续使能 myjob1..N.en、同步隐藏按钮与数值框、立即 ApplyMonitorGrid；启动 display 反向从 ini 状态回显数值框。新增 Core.CameraCountState 纯函数（夹取1..8/生成使能位/计数）并直链8条单测，累计186/186，构建0 error。",
             "v1.3.61  2026-11-25  4相机显示复审修复：客户确认4相机标准布局为相机1左上、相机2右上、相机3左下、相机4右下。静态布局自 v1.3.11 起已正确，但运行中改相机数时8个使能按钮只改 myjobN.en/文字，不调用 ApplyMonitorGrid；从3台启动再启用第4台时，相机4面板仍隐藏，KickOcxPaint 因 !box.Visible 丢弃待显示帧，表现为右下黑屏，重启后才恢复。现将8个按钮统一到 ToggleCameraCount：连续使能状态、后续相机 en、按钮文字/可见性一次同步，并立即重排；顺带修正旧级联禁用只改按钮文字未改后续 myjob.en 的状态不一致。ApplyMonitorGrid 槽位计算抽到 Core.MonitorGridLayout 纯函数并直链单测，钉住4相机 [0,1,3,4]、非连续启用、0..8数量边界。构建0 error、单测178/178。",

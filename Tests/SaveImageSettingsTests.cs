@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using WindowsFormsApplication1;
 using Xunit;
 
@@ -160,7 +161,8 @@ public class SaveImageSettingsTests
         // "Q" 不是合法的标准/自定义格式说明符 → DateTime.ToString 抛 FormatException，必须回退 yyyy-MM-dd
         string broken = SaveImageSettingsStore.BuildFolderPath(@"E:\fuNok", "Q", "SN", t);
 
-        Assert.Equal(System.IO.Path.Combine(@"E:\fuNok", "B_C", "2026_11_15", "A_1"), badFormat);
+        Assert.Equal(System.IO.Path.Combine(@"E:\fuNok", "B_C", "2026_11_15",
+            SaveImageSettingsStore.SanitizeProductFolder("A:1")), badFormat);
         Assert.Equal(System.IO.Path.Combine(@"E:\fuNok", "2026-11-15", "SN"), broken);
     }
 
@@ -365,5 +367,81 @@ public class SaveImageSettingsTests
         c.Reset();
 
         Assert.Equal(1, c.GetNextSlot(@"E:\a\2026-11-15\SN1", 1, 3, now));
+    }
+
+    [Fact]
+    public void SlotCounter_RestoresFromFirstMissingFile()
+    {
+        SaveSlotCounter c = new SaveSlotCounter();
+        DateTime now = new DateTime(2026, 11, 15, 10, 0, 0);
+
+        int next = c.GetNextSlot(@"E:\a\SN1", 1, 3, now, delegate (int s) { return s == 1 || s == 2; });
+        Assert.Equal(3, next);
+    }
+
+    [Fact]
+    public void SlotCounter_WhenAllFilesExist_RestartsAtOne()
+    {
+        SaveSlotCounter c = new SaveSlotCounter();
+        DateTime now = new DateTime(2026, 11, 15, 10, 0, 0);
+
+        int next = c.GetNextSlot(@"E:\a\SN1", 1, 3, now, delegate { return true; });
+        Assert.Equal(1, next);
+    }
+
+    [Fact]
+    public void SlotCounter_OverflowEvictsOldestInsteadOfClearingAll()
+    {
+        SaveSlotCounter c = new SaveSlotCounter();
+        DateTime now = new DateTime(2026, 11, 15, 10, 0, 0);
+        for (int i = 0; i <= 4096; i++)
+            c.GetNextSlot(@"E:\a\SN" + i, 1, 3, now);
+
+        Assert.Equal(4096, c.Count); // 只淘汰最旧一项，旧实现会 Clear 成 0
+        Assert.Equal(2, c.GetNextSlot(@"E:\a\SN2", 1, 3, now)); // SN1 被淘汰，SN2 仍保留原游标
+    }
+
+    [Fact]
+    public void ProductFolder_CollidingRawCodes_GetDifferentSafeNames()
+    {
+        string a = SaveImageSettingsStore.SanitizeProductFolder("A/B");
+        string b = SaveImageSettingsStore.SanitizeProductFolder("A_B");
+        Assert.NotEqual(a, b);
+        Assert.Equal(a, SaveImageSettingsStore.SanitizeProductFolder("A/B")); // 同一编码稳定
+    }
+
+    [Theory]
+    [InlineData("CON")]
+    [InlineData("NUL")]
+    [InlineData("COM1")]
+    [InlineData("LPT9")]
+    public void SanitizeSegment_WindowsReservedName_GetsPrefix(string raw)
+    {
+        string safe = SaveImageSettingsStore.SanitizeSegment(raw);
+        Assert.StartsWith("_", safe);
+        Assert.NotEqual(raw, safe);
+    }
+
+    [Fact]
+    public void SaveWithRollback_RestoresAlreadyWrittenKeysOnFailure()
+    {
+        var oldValues = new Dictionary<string, string>();
+        var values = new Dictionary<string, string>();
+        for (int i = 1; i <= 8; i++)
+        {
+            oldValues["cam" + i + "_dir"] = "old" + i;
+            values["cam" + i + "_dir"] = "old" + i;
+        }
+        var cfg = new SaveImageSettings();
+        Action<string, string> write = delegate (string key, string val)
+        {
+            if (key == "cam2_enabled") throw new IOException("disk full");
+            values[key] = val;
+        };
+
+        Assert.Throws<IOException>(() => SaveImageSettingsStore.SaveWithRollback(cfg, write,
+            key => oldValues.TryGetValue(key, out string v) ? v : "", null));
+        Assert.Equal("old1", values["cam1_dir"]); // cam1_dir 在失败前已写，回滚为旧值
+        Assert.False(values.ContainsKey("cam2_enabled"));
     }
 }

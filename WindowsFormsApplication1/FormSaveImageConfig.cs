@@ -659,6 +659,11 @@ namespace WindowsFormsApplication1
                 }
                 string dateFormat = (_tbDate.Text ?? "").Trim();
                 if (dateFormat.Length == 0) dateFormat = SaveImageSettings.DefaultDateFormat;
+                if (!SaveImageRetention.IsCompleteDayFormat(dateFormat))
+                {
+                    Warn("日期格式必须包含完整的年、月、日且不能含时间，例如 yyyy-MM-dd。\r\n不支持 yyyy-MM、yyyy 等月/年粒度，否则可能误删整月/整年目录。", _tbDate);
+                    return;
+                }
                 try
                 {
                     DateTime.Now.ToString(dateFormat, CultureInfo.InvariantCulture);

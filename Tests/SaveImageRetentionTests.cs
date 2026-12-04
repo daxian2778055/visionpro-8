@@ -55,7 +55,8 @@ public class SaveImageRetentionTests : IDisposable
         Directory.CreateDirectory(notDate);
 
         List<string> log = new List<string>();
-        int removed = SaveImageRetention.Cleanup(_root, "yyyy-MM-dd", 3, Now, log.Add);
+        int removed = SaveImageRetention.Cleanup(_root, "yyyy-MM-dd", 3, Now,
+            new string[] { "啊啊啊" }, log.Add);
 
         Assert.Equal(3, removed);
         Assert.False(Directory.Exists(oldFlat));
@@ -109,7 +110,8 @@ public class SaveImageRetentionTests : IDisposable
         string currentNew = MakeDateDir("20261114", "啊啊啊");
 
         // 现场把日期格式改成 yyyyMMdd 后，老的 yyyy-MM-dd 目录也要能清
-        int removed = SaveImageRetention.Cleanup(_root, "yyyyMMdd", 7, Now, null);
+        int removed = SaveImageRetention.Cleanup(_root, "yyyyMMdd", 7, Now,
+            new string[] { "啊啊啊" }, null);
 
         Assert.Equal(3, removed);
         Assert.False(Directory.Exists(legacyDash));
@@ -205,6 +207,45 @@ public class SaveImageRetentionTests : IDisposable
     {
         DateTime date;
         Assert.Equal(expected, SaveImageRetention.TryParseDateFolder(name, "yyyy-MM-dd", out date));
+    }
+
+    [Fact]
+    public void Cleanup_UnconfiguredOrdinaryFolder_NeverScanned()
+    {
+        // ch:v1.3.64 P1-1 root\备份\2020-01-01 不属于任何已配置相机目录，必须整棵保留
+        string unknownDate = MakeDateDir("2020-01-01", "备份");
+        string knownOld = MakeDateDir("2020-01-01", "相机1");
+
+        int removed = SaveImageRetention.Cleanup(_root, "yyyy-MM-dd", 3, Now,
+            new[] { "相机1" }, null);
+
+        Assert.Equal(1, removed);
+        Assert.True(Directory.Exists(unknownDate));
+        Assert.False(Directory.Exists(knownOld));
+    }
+
+    [Theory]
+    [InlineData("yyyy-MM", false)]
+    [InlineData("yyyy", false)]
+    [InlineData("yyyy-MM-dd", true)]
+    [InlineData("yyyyMMdd", true)]
+    [InlineData("yyyy/MM/dd", true)]
+    [InlineData("yyyy年MM月dd日", true)]
+    [InlineData("yyyy-MM-dd HH:mm", false)]
+    [InlineData("yy-MM-dd", false)]
+    public void IsCompleteDayFormat_RejectsMonthYearAndTime(string format, bool expected)
+    {
+        Assert.Equal(expected, SaveImageRetention.IsCompleteDayFormat(format));
+    }
+
+    [Fact]
+    public void Cleanup_MonthFolderName_NotParsedAsDay()
+    {
+        // ch:v1.3.64 P1-2 即使配置被手改成 yyyy-MM，也不能把 2026-11 当成 11-01 删除
+        string month = MakeDateDir("2026-11");
+        int removed = SaveImageRetention.Cleanup(_root, "yyyy-MM", 30, Now, null);
+        Assert.Equal(0, removed);
+        Assert.True(Directory.Exists(month));
     }
 
     [Fact]

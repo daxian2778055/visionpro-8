@@ -390,6 +390,7 @@ namespace WindowsFormsApplication1
             if (mode < OutAuto || mode > OutModbusRtu)
                 mode = OutAuto;
             _outputMode = mode;
+            ClearFrameProductCodes(); // ch:v1.3.64 P1-3 切换输出/触发链路时丢弃未消费的字符串编码
             try
             {
                 _outputModeSyncing = true;
@@ -4201,6 +4202,14 @@ namespace WindowsFormsApplication1
 
         private void getrecord(Myjob myjob)
         {
+            // ch:v1.3.64 P1-3 本帧产品编码在入口一次性快照：字符串触发帧取触发队列，
+            //   其余帧（固定 triggerZifu/手动/离线）回退 vpp triggerZifu。后续通讯线程再写
+            //   共享字段不会改变本帧归档目录。
+            string frameProductCode = null;
+            bool hasQueuedProductCode = false;
+            int frameCamIndex;
+            if (!int.TryParse(myjob.path_number, out frameCamIndex) || frameCamIndex < 1 || frameCamIndex > 8)
+                frameCamIndex = 0;
             try
             {
                 bool tempyanshi = true;
@@ -4226,6 +4235,17 @@ namespace WindowsFormsApplication1
 
                         if (myjob.trriger == 0 || myjob.img != null) // ch:R43 P2-4 离线单图(trriger=1)必须进入执行分支
                         {
+                            // ch:v1.3.64 P1-3 取回调接受帧时绑定的编码快照；离线帧无回调队列，回退 vpp triggerZifu。
+                            //   检测线程与回调对同一相机由 _detectBusy 串行，字段在 getrecord 读取前不会被下一帧覆盖。
+                            if (frameCamIndex >= 1 && frameCamIndex <= 8 && _acceptedFrameHasProductCode[frameCamIndex - 1])
+                            {
+                                hasQueuedProductCode = true;
+                                frameProductCode = _acceptedFrameProductCode[frameCamIndex - 1];
+                                _acceptedFrameHasProductCode[frameCamIndex - 1] = false;
+                                _acceptedFrameProductCode[frameCamIndex - 1] = null;
+                            }
+                            if (!hasQueuedProductCode)
+                                frameProductCode = ReadTriggerZifuSafe(myjob);
 
                             try
                             {
@@ -5512,7 +5532,7 @@ namespace WindowsFormsApplication1
                             // ch:铭泰定/转子定制存图：与 OK/NG 判定无关，通讯触发的每一帧都按 根目录\相机目录\日期\触发字符串\ 存一张
                             //   传图失败时 Input 里还是上一帧的旧图，存下去会把旧产品图当新产品归档，必须跳过
                             if (!inputAssignFailed)
-                                QueueCustomImageSave(myjob, tempimage);
+                                QueueCustomImageSave(myjob, tempimage, frameProductCode);
 
                         }
                         else
@@ -9591,6 +9611,7 @@ namespace WindowsFormsApplication1
                 bool preOk = true;
                 try
                 {
+                ClearFrameProductCodes(); // ch:v1.3.64 P1-3 切换/停止后旧编码不得被后续固定触发帧沿用
                 // ch:R40 N2 路径/标题不再预提交：延后到排空通过、真正要 Shutdown/加载之前再提交（见 Task 内），
                 //   中止路径保持旧 path_1/label75/wenjianjia，避免后续「保存」把旧方案写进新路径
                 if (yunxing == true)
@@ -12221,11 +12242,20 @@ namespace WindowsFormsApplication1
         internal static void RunAsyncTailStatic(Action act)
         {
             Interlocked.Increment(ref _asyncTailBusy);
-            Task.Run(() =>
+            try
             {
-                try { act(); }
-                finally { Interlocked.Decrement(ref _asyncTailBusy); }
-            });
+                Task.Run(() =>
+                {
+                    try { act(); }
+                    finally { Interlocked.Decrement(ref _asyncTailBusy); }
+                });
+            }
+            catch
+            {
+                // ch:v1.3.64 Task.Run 未能启动时任务 finally 不会执行，必须同步回补排空计数
+                Interlocked.Decrement(ref _asyncTailBusy);
+                throw;
+            }
         }
 
         // ch:P1-06 关闭/切换前排空检测：等全 8 相机"检测中"门闩(_detectBusy)与 block.Run 计数(_detectingCount)清零。
@@ -12824,10 +12854,15 @@ namespace WindowsFormsApplication1
                         //   （v1.3.48 版本说明"保证不被后帧覆盖"的收尾）
                         if (System.Threading.Interlocked.CompareExchange(ref _pendingDetectJob[nIndex], job, null) != null)
                         {
+                            string ignoredCode;
+                            TryDequeueFrameProductCode(nIndex, out ignoredCode); // 背压丢帧：对应编码一并丢弃，不能留给下一帧
                             _perfDrop[nIndex]++;
                             ReleaseBmpSlotNow(nIndex);
                             return;
                         }
+                        string acceptedCode;
+                        _acceptedFrameHasProductCode[nIndex] = TryDequeueFrameProductCode(nIndex, out acceptedCode);
+                        _acceptedFrameProductCode[nIndex] = acceptedCode;
                         job.jieshouZifu = "null";
                         try { _detectSignal[nIndex].Set(); }
                         catch (Exception ex) { MsgErroeLog.WriteLog("检测通知异常:" + ex.Message); }
@@ -13193,6 +13228,7 @@ namespace WindowsFormsApplication1
         private void bnClose_Click(object sender, EventArgs e)
         {
             yunxing = false;
+            ClearFrameProductCodes();
             myjob1.yun = 0;
             myjob2.yun = 0;
             myjob3.yun = 0;
@@ -16499,7 +16535,24 @@ namespace WindowsFormsApplication1
             new object(), new object(), new object(), new object()
         };
         private readonly CogImageFileBMP[] _customBmpWriters = new CogImageFileBMP[8];
-        private int _lastCustomSaveLogMs = 0;
+        private readonly int[] _lastCustomSaveLogMs = new int[8];
+        // ch:v1.3.64 P1-4 每相机待写任务上限（含正在写的 1 个）：慢盘/共享目录断连时
+        //   不再无限向线程池投递并持有 ICogImage。达到上限后丢当前帧并计数，保证内存有界。
+        private const int MaxCustomSavePendingPerCamera = 4;
+        private readonly int[] _customSavePending = new int[8];
+        private readonly long[] _customSaveDropped = new long[8];
+
+        private bool TryReserveCustomSaveSlot(int camIndex)
+        {
+            while (true)
+            {
+                int cur = System.Threading.Volatile.Read(ref _customSavePending[camIndex]);
+                if (cur >= MaxCustomSavePendingPerCamera)
+                    return false;
+                if (System.Threading.Interlocked.CompareExchange(ref _customSavePending[camIndex], cur + 1, cur) == cur)
+                    return true;
+            }
+        }
 
         private void InitCustomSaveWriters()
         {
@@ -16581,8 +16634,10 @@ namespace WindowsFormsApplication1
                 using (FormSaveImageConfig frm = new FormSaveImageConfig(_saveImgCfg))
                 {
                     if (frm.ShowDialog(this) != DialogResult.OK) return;
-                    SaveImageSettingsStore.Save(frm.Settings,
-                        delegate (string key, string val) { canshuIni.WriteString("saveimage", key, val); });
+                    SaveImageSettingsStore.SaveWithRollback(frm.Settings,
+                        delegate (string key, string val) { canshuIni.WriteString("saveimage", key, val); },
+                        delegate (string key) { return canshuIni.ReadString("saveimage", key, ""); },
+                        delegate (string line) { MsgErroeLog.WriteLog(line); });
                     _saveImgCfg = frm.Settings;
                     _customSaveSlots.Reset(); // ch:改完配置从第 1 张重新数，避免沿用旧模板的槽位
                     StartSaveImageCleanup(); // ch:改小保存天数后立即清一次（同一时刻只跑一个清理线程）
@@ -16602,6 +16657,86 @@ namespace WindowsFormsApplication1
         }
 
         // ch:v1.3.60 字符串触发：通讯报文里的字符串既是触发信号，也是存图用的产品编码
+        // ch:v1.3.64 P1-3 每个相机一个待消费产品编码队列：通讯轮询线程在软触发前入队，
+        //   SDK 回调接受该帧时出队并随检测任务传递，getrecord 只使用帧局部快照。
+        //   不再由存图阶段回读 job.triggerProductCode（共享字段会被后一产品覆盖）。
+        private readonly Queue<string>[] _pendingProductCodes = CreatePendingProductCodeQueues();
+        private readonly string[] _acceptedFrameProductCode = new string[8];
+        private readonly bool[] _acceptedFrameHasProductCode = new bool[8];
+        private readonly object[] _productCodeLocks = new object[]
+        {
+            new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object()
+        };
+        // 非字符串触发帧（固定 triggerZifu/手动/离线）在 getrecord 入口回退 vpp triggerZifu；
+        // 该标志只用于区分"队列里没有编码"和"产品编码合法为空"，空编码不应回退旧值。
+        private static Queue<string>[] CreatePendingProductCodeQueues()
+        {
+            Queue<string>[] q = new Queue<string>[8];
+            for (int i = 0; i < 8; i++) q[i] = new Queue<string>();
+            return q;
+        }
+
+        private void EnqueueFrameProductCode(int camIndex, string code)
+        {
+            if (camIndex < 0 || camIndex >= 8) return;
+            lock (_productCodeLocks[camIndex])
+            {
+                Queue<string> q = _pendingProductCodes[camIndex];
+                // 背压最多 8 个待消费编码：检测排队最多 1 帧，正常不会积压；
+                // 超出说明触发后长期无帧，丢最旧编码并留日志，避免无界增长。
+                if (q.Count >= 8)
+                {
+                    q.Dequeue();
+                    LogCustomSave("产品编码队列溢出，丢弃最旧编码 cam=" + (camIndex + 1), camIndex);
+                }
+                q.Enqueue(code ?? "");
+            }
+        }
+
+        private bool TryDequeueFrameProductCode(int camIndex, out string code)
+        {
+            code = null;
+            if (camIndex < 0 || camIndex >= 8) return false;
+            lock (_productCodeLocks[camIndex])
+            {
+                if (_pendingProductCodes[camIndex].Count == 0) return false;
+                code = _pendingProductCodes[camIndex].Dequeue();
+                return true;
+            }
+        }
+
+        private void ClearFrameProductCodes()
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                lock (_productCodeLocks[i]) _pendingProductCodes[i].Clear();
+                _acceptedFrameProductCode[i] = null;
+                _acceptedFrameHasProductCode[i] = false;
+                Myjob job = GetJobByCam(i + 1);
+                if (job != null) job.triggerProductCode = null;
+            }
+        }
+
+        // 软触发失败时撤销刚入队的编码：若已被回调取走则不做任何事，否则移除一个匹配项，避免留给下一帧
+        private void TryCancelPendingProductCode(int camIndex, string code)
+        {
+            if (camIndex < 0 || camIndex >= 8) return;
+            lock (_productCodeLocks[camIndex])
+            {
+                string[] items = _pendingProductCodes[camIndex].ToArray();
+                int removeAt = -1;
+                for (int i = items.Length - 1; i >= 0; i--)
+                {
+                    if (string.Equals(items[i], code, StringComparison.Ordinal)) { removeAt = i; break; }
+                }
+                if (removeAt < 0) return;
+                _pendingProductCodes[camIndex].Clear();
+                for (int i = 0; i < items.Length; i++)
+                    if (i != removeAt) _pendingProductCodes[camIndex].Enqueue(items[i]);
+            }
+        }
+
         private Myjob GetJobByCam(int cam)
         {
             switch (cam)
@@ -16635,7 +16770,8 @@ namespace WindowsFormsApplication1
 
                 // ch:先把收到的产品编码存好，再清触发寄存器（清零后值变化不会再触发第二次）
                 string code = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(selection);
-                job.triggerProductCode = code;
+                job.triggerProductCode = code; // 兼容旧观测字段；存图不再读它（以帧队列快照为准）
+                EnqueueFrameProductCode(cam - 1, code);
                 job.jieshouZifu = selection;
 
                 // ch:仍同步写进 vpp 对应输入，保持与原有 int 触发链路一致（vpp 脚本若读它不受影响）
@@ -16649,9 +16785,12 @@ namespace WindowsFormsApplication1
 
                 int nRet = TriggerSoftwareSafe(cam - 1);
                 if (MyCamera.MV_OK != nRet)
+                {
+                    TryCancelPendingProductCode(cam - 1, code);
                     MsgErroeLog.WriteLog("字符串触发软触发失败 cam=" + cam + " ret=" + nRet);
+                }
                 else
-                    LogCustomSave("字符串触发 cam=" + cam + " 产品编码=" + code);
+                    LogCustomSave("字符串触发 cam=" + cam + " 产品编码=" + code, cam - 1);
             }
             catch (Exception ex)
             {
@@ -16689,25 +16828,37 @@ namespace WindowsFormsApplication1
         /// ch:在检测线程上先算好 目录/槽位/文件名 再投后台写盘——槽位在入队时占号，
         ///   保证同一相机第 1/2/3 次触发对应 1/2/3 号文件，不会因后台任务乱序而对调。
         /// </summary>
-        private void QueueCustomImageSave(Myjob myjob, ICogImage image)
+        private void QueueCustomImageSave(Myjob myjob, ICogImage image, string frameProductCode)
         {
+            bool reserved = false;
+            bool queued = false;
+            int camIndex = 0;
             try
             {
                 SaveImageSettings cfg = _saveImgCfg;
                 if (cfg == null || !cfg.Enabled || !yunxing || myjob == null || image == null) return;
                 if (!(myjob.trrigerEn || myjob.triggerMode == "通讯触发")) return;
 
-                int camIndex;
                 if (!int.TryParse(myjob.path_number, out camIndex)) return;
                 if (camIndex < 1 || camIndex > SaveImageSettings.CameraCount) return;
 
                 CameraSaveSetting cam = cfg.Cameras[camIndex - 1];
                 if (cam == null || !cam.Enabled) return;
 
-                string trigger = ReadCustomSaveProductCode(myjob);
+                // 队列满在分配槽位前返回：被丢弃的帧不应消耗产品的第 N 张序号
+                if (!TryReserveCustomSaveSlot(camIndex - 1))
+                {
+                    long droppedEarly = System.Threading.Interlocked.Increment(ref _customSaveDropped[camIndex - 1]);
+                    LogCustomSave("定制存图队列已满，丢弃本帧 cam=" + camIndex + " 累计丢弃=" + droppedEarly
+                        + "（上限=" + MaxCustomSavePendingPerCamera + "，请检查磁盘/共享目录速度）", camIndex - 1);
+                    return;
+                }
+                reserved = true;
+
+                string trigger = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(frameProductCode);
                 if (trigger.Length == 0)
                 {
-                    LogCustomSave("定制存图跳过：相机" + camIndex + " 的触发字符串/产品编码为空");
+                    LogCustomSave("定制存图跳过：相机" + camIndex + " 的触发字符串/产品编码为空", camIndex - 1);
                     return;
                 }
 
@@ -16715,11 +16866,27 @@ namespace WindowsFormsApplication1
                 string folder = SaveImageSettingsStore.BuildFolderPath(cfg.Root, cfg.DateFormat, trigger, now, cam.Folder);
                 if (folder.Length == 0)
                 {
-                    LogCustomSave("定制存图跳过：未配置根目录");
+                    LogCustomSave("定制存图跳过：未配置根目录", camIndex - 1);
                     return;
                 }
 
-                int slot = _customSaveSlots.GetNextSlot(folder, camIndex, Math.Max(1, cam.Slots), now);
+                // ch:v1.3.64 P2-1 首次遇到该“目录+相机”时按现有文件名恢复槽位，避免重启后覆盖 _1。
+                //   日期/时间模板会让文件名随秒变化，无法可靠反推固定槽位；此时不做探测，保持原行为。
+                bool stableName = cam.Name == null
+                    || (cam.Name.IndexOf("{日期}", StringComparison.OrdinalIgnoreCase) < 0
+                        && cam.Name.IndexOf("{date}", StringComparison.OrdinalIgnoreCase) < 0
+                        && cam.Name.IndexOf("{时间}", StringComparison.OrdinalIgnoreCase) < 0
+                        && cam.Name.IndexOf("{time}", StringComparison.OrdinalIgnoreCase) < 0);
+                Func<int, bool> slotExists = null;
+                if (stableName)
+                {
+                    slotExists = delegate (int s)
+                    {
+                        string probeName = SaveImageSettingsStore.RenderFileName(cam, camIndex, trigger, now, s);
+                        return File.Exists(Path.Combine(folder, probeName + (cfg.Jpeg ? ".jpg" : ".bmp")));
+                    };
+                }
+                int slot = _customSaveSlots.GetNextSlot(folder, camIndex, Math.Max(1, cam.Slots), now, slotExists);
                 string name = SaveImageSettingsStore.RenderFileName(cam, camIndex, trigger, now, slot);
                 string filePath = Path.Combine(folder, name + (cfg.Jpeg ? ".jpg" : ".bmp"));
 
@@ -16727,11 +16894,23 @@ namespace WindowsFormsApplication1
                 int quality = cfg.JpegQuality;
                 ICogImage img = image;
                 string dir = folder;
-                RunAsyncTail(delegate { SaveCustomImage(camIndex, img, filePath, dir, jpeg, quality); });
+                RunAsyncTail(delegate
+                {
+                    try { SaveCustomImage(camIndex, img, filePath, dir, jpeg, quality); }
+                    finally { System.Threading.Interlocked.Decrement(ref _customSavePending[camIndex - 1]); }
+                });
+                queued = true;
             }
             catch (Exception ex)
             {
-                LogCustomSave("定制存图入队失败:" + ex.Message);
+                LogCustomSave("定制存图入队失败:" + ex.Message, camIndex - 1);
+            }
+            finally
+            {
+                // 未成功投递（含提前 return、槽位计算异常、Task.Run 失败）都释放占位；
+                // 已投递任务由其自身 finally 释放，避免重复递减。
+                if (reserved && !queued)
+                    System.Threading.Interlocked.Decrement(ref _customSavePending[camIndex - 1]);
             }
         }
 
@@ -16764,15 +16943,16 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                LogCustomSave("定制存图失败 cam=" + camIndex + " 文件=" + filePath + ":" + ex.Message);
+                LogCustomSave("定制存图失败 cam=" + camIndex + " 文件=" + filePath + ":" + ex.Message, camIndex - 1);
             }
         }
 
-        private void LogCustomSave(string message)
+        private void LogCustomSave(string message, int camIndex = -1)
         {
             int now = Environment.TickCount;
-            if (unchecked(now - _lastCustomSaveLogMs) < 3000) return;
-            _lastCustomSaveLogMs = now;
+            int idx = camIndex >= 0 && camIndex < 8 ? camIndex : 0;
+            if (unchecked(now - _lastCustomSaveLogMs[idx]) < 3000) return;
+            _lastCustomSaveLogMs[idx] = now;
             MsgErroeLog.WriteLog(message);
         }
 
