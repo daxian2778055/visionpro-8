@@ -43,6 +43,7 @@ namespace WindowsFormsApplication1
         public bool zhuanpanEn = false;
         private int datajilu = 0;
         private int gongjujilu = 0;
+        private readonly int[] _lastToolUiMs = new int[8]; // ch:v1.3.65 工具记录 UI 刷新限频（每相机 200ms）
         private bool displayRawImage = false; // ch:true=只贴原图，跳过 CreateLastRunRecord
 
         // ch:R31 ModbusTCP配置窗输出+原图模式下的覆盖 Label：每相机画面中上显示输出信息
@@ -61,6 +62,40 @@ namespace WindowsFormsApplication1
         private readonly ICogRecord[] _pendingOcxRec = new ICogRecord[10];
         private readonly ICogImage[] _pendingRawImg = new ICogImage[10];
         private readonly Myjob[] _pendingOcxJob = new Myjob[10];
+        // ch:v1.3.65 P1 显示预处理线程（原图模式专用）：全分辨率 ToBitmap + 等比缩放到画面框尺寸原本全在
+        //   UI 线程做。实测 5MP 彩色 → 600×450：HighQualityBilinear 约 55~65ms/帧（现场 PC 更慢），
+        //   8 相机 15fps 上屏时 UI 线程被显示活占满（≈1 秒/秒）→ 窗口「无响应」。
+        //   现改为：检测线程只登记「每相机最新一帧」（latest-wins，不排队、不持有），后台单线程转成小图，
+        //   UI 线程只做 Image 赋值 + Invalidate（亚毫秒）。上屏速率仍由 OcxMinIntervalMs 封顶。
+        private readonly ICogImage[] _displayPrepSrc = new ICogImage[10];
+        private readonly int[] _displayPrepSizeW = new int[10];
+        private readonly int[] _displayPrepSizeH = new int[10];
+        private readonly Bitmap[] _displayPrepBmp = new Bitmap[10];
+        private readonly int[] _displayPrepBmpVer = new int[10];
+        private readonly int[] _displayShownVer = new int[10];
+        private readonly int[] _displayLastEnqueueMs = new int[10];
+        private readonly long[] _displayDropped = new long[10];
+        // ch:v1.3.65 P1 快速预览缓冲（每相机独立，检测线程内复用，不产生 5~15MB/帧 的临时分配）
+        private readonly byte[][] _previewSrcBuf = new byte[10][];
+        private readonly byte[][] _previewDstBuf = new byte[10][];
+        private readonly object[] _previewBufLocks = new object[]
+        {
+            new object(), new object(), new object(), new object(), new object(),
+            new object(), new object(), new object(), new object(), new object()
+        };
+        private readonly object _displayPrepLock = new object();
+        private readonly AutoResetEvent _displayPrepSignal = new AutoResetEvent(false);
+        private Thread _displayPrepThread;
+        private volatile bool _displayPrepSuspended; // ch:最小化时暂停原图转换，恢复后自动继续
+        private int _displayKickPosted;              // ch:后台线程投递 KickOcxPaint 的去重标志，防消息洪泛
+        private const int RawDisplayEnqueueIntervalMs = 100; // ch:每相机原图上屏节拍 ≈10fps（快速预览在检测线程生成，慢速兜底走后台线程）
+        private int _lastRecordFallbackMs;           // ch:记录模式直读兜底全局限流（见 RasterizeRecordToBitmap）
+        // ch:v1.3.65 P2 UI 无响应取证：UI 定时器每 250ms 更新心跳，后台线程发现 >2s 未跳动就记日志
+        //   （含期间最近一次上屏耗时）。现场再出现「界面无响应」时，日志可直接给出停顿时刻与时长。
+        private System.Windows.Forms.Timer _uiHeartbeatTimer;
+        private Thread _uiHeartbeatWatch;
+        private int _uiHeartbeatTick;
+        private int _uiStallLogMs;
         private int _ocxPaintBusy;
         private int _ocxPaintRr;
         private int _ocxPaintingIdx;
@@ -271,6 +306,11 @@ namespace WindowsFormsApplication1
             InitDefaultAppearance();
             ForceGongjuJiluOff();
             InstallUiInputFilter();
+            EnsureCamStatsUiTimer(); // ch:v1.3.65 P1 统计 UI 合并刷新定时器（常驻，200ms；与帧率解耦）
+            HookDisplayBoxSizes();   // ch:v1.3.65 P1 缓存画面框尺寸（后台显示线程缩放用，不跨线程读控件）
+            StartDisplayPrepWorker();// ch:v1.3.65 P1 原图预处理线程（ToBitmap+缩放离 UI 线程）
+            EnsureUiHeartbeat();     // ch:v1.3.65 P2 UI 停顿取证（>2s 未跳动记日志）
+            this.Resize += delegate { _displayPrepSuspended = WindowState == FormWindowState.Minimized; };
             System.Windows.Forms.Control.CheckForIllegalCrossThreadCalls = false;
             canshuIni.ReadINIFile(AppDomain.CurrentDomain.BaseDirectory + "//code.ini");
             // ch:铭泰定/转子定制存图：配置读 code.ini [saveimage]，菜单入口在代码里挂 Click（不改 Designer/resx）
@@ -350,6 +390,7 @@ namespace WindowsFormsApplication1
         private void checkBoxDisplayRaw_CheckedChanged(object sender, EventArgs e)
         {
             displayRawImage = checkBoxDisplayRaw.Checked;
+            _lastOcxPaintMs = 0; // ch:v1.3.65 切到原图模式后不再沿用记录模式的单拍耗时，恢复显示节拍上限
             try { canshuIni.WriteString("camera", "display_raw", displayRawImage ? "true" : "false"); }
             catch (Exception ex) { new ErrorLog().WriteLog(ex.ToString()); }
             ApplyCameraDisplayMode();
@@ -674,6 +715,28 @@ namespace WindowsFormsApplication1
         Dictionary<string, int> d7 = new Dictionary<string, int>();
         Dictionary<string, int> d8 = new Dictionary<string, int>();
 
+        // ch:v1.3.65 P1 高触发率 UI 保护：每相机 NG 统计先写内存缓冲，由 200ms 定时器统一刷 UI。
+        //   原实现每个 NG 帧在后台线程发 2 条 BeginInvoke（最近5次记录 + 缺陷表），8 相机高帧率时
+        //   UI 消息泵被挤爆 → 窗口「无响应」；同时线程池任务/消息继续堆积，内存上涨直至闪退。
+        //   现检测线程只做一次 lock + 字典累加（微秒级），UI 刷新固定在 ~5 次/秒，计数不丢、显示最多滞后 200ms。
+        private sealed class CamStatsUiBuffer
+        {
+            public readonly object Sync = new object();
+            public readonly Queue<string> RecentRecords = new Queue<string>();
+            public readonly Dictionary<string, int> DefectDelta = new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+        private const int CamStatsUiIntervalMs = 200;
+        private readonly CamStatsUiBuffer[] _camStatsUi = CreateCamStatsUiBuffers();
+        private System.Windows.Forms.Timer _camStatsUiTimer;
+
+        private static CamStatsUiBuffer[] CreateCamStatsUiBuffers()
+        {
+            CamStatsUiBuffer[] arr = new CamStatsUiBuffer[8];
+            for (int i = 0; i < arr.Length; i++)
+                arr[i] = new CamStatsUiBuffer();
+            return arr;
+        }
+
         // ch:R13 缺陷统计表增量更新（d1..d8 的 8 段重复逻辑收敛到这里）。
         //   原实现每帧：dataGridViewN.Visible=false → Rows.Clear() → 按字典全量重加 → Visible=true，
         //   每帧两次强制重绘(闪烁来源) + O(键数) 行重建；且 Clear/重加发生在 UI 线程 BeginInvoke 里，
@@ -714,6 +777,138 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
         }
+
+        // ch:v1.3.65 P1 统计 UI 合并刷新定时器（UI 线程）：创建一次，常驻运行；刷新成本与帧率无关。
+        private void EnsureCamStatsUiTimer()
+        {
+            if (_camStatsUiTimer != null)
+                return;
+            _camStatsUiTimer = new System.Windows.Forms.Timer();
+            _camStatsUiTimer.Interval = CamStatsUiIntervalMs;
+            _camStatsUiTimer.Tick += delegate { FlushCameraStatsUi(); };
+            _camStatsUiTimer.Start();
+        }
+
+        // ch:v1.3.65 P1 检测线程登记 NG 统计：只做一次 lock + 队列/字典累加，不发 UI 消息。
+        //   最近5次记录保留最新 5 条（突发超过 5 帧时丢最旧，与"只显示最近 5 次"语义一致）；
+        //   缺陷键按次数累加，UI 端批量合并，计数不丢。
+        private void AccumulateCameraNgUi(string pathNumber, string record, string defectKey)
+        {
+            int cam = CameraIndexFromPath(pathNumber);
+            if (cam == 0)
+                return;
+            CamStatsUiBuffer buf = _camStatsUi[cam - 1];
+            lock (buf.Sync)
+            {
+                buf.RecentRecords.Enqueue(record ?? "");
+                while (buf.RecentRecords.Count > 5)
+                    buf.RecentRecords.Dequeue();
+                string key = defectKey ?? "";
+                int n;
+                if (buf.DefectDelta.TryGetValue(key, out n))
+                    buf.DefectDelta[key] = n + 1;
+                else
+                    buf.DefectDelta[key] = 1;
+            }
+        }
+
+        // ch:v1.3.65 P1 UI 线程合并刷新（200ms）：把缓冲里的最近记录与缺陷计数一次性写入控件/表格。
+        private void FlushCameraStatsUi()
+        {
+            if (closing || IsDisposed)
+                return;
+            for (int cam = 1; cam <= 8; cam++)
+            {
+                CamStatsUiBuffer buf = _camStatsUi[cam - 1];
+                string[] records = null;
+                Dictionary<string, int> delta = null;
+                lock (buf.Sync)
+                {
+                    if (buf.RecentRecords.Count > 0)
+                    {
+                        records = buf.RecentRecords.ToArray();
+                        buf.RecentRecords.Clear();
+                    }
+                    if (buf.DefectDelta.Count > 0)
+                    {
+                        delta = new Dictionary<string, int>(buf.DefectDelta, StringComparer.Ordinal);
+                        buf.DefectDelta.Clear();
+                    }
+                }
+                try
+                {
+                    if (records != null)
+                    {
+                        for (int i = 0; i < records.Length; i++)
+                            UpdateRecentRecords(cam.ToString(), records[i]);
+                    }
+                    if (delta != null)
+                        ApplyDefectDelta(cam, delta);
+                }
+                catch (Exception ex)
+                {
+                    MsgErroeLog.WriteLog("统计UI刷新失败 cam=" + cam + ":" + ex.Message);
+                }
+            }
+        }
+
+        private void ApplyDefectDelta(int cam, Dictionary<string, int> delta)
+        {
+            if (delta == null || delta.Count == 0)
+                return;
+            switch (cam)
+            {
+                case 1: if (myjob1 != null && checkBox11.CheckState == CheckState.Checked) UpdateDefectTableBatch(d1, myjob1.myTable, delta); break;
+                case 2: if (myjob2 != null && checkBox8.CheckState == CheckState.Checked) UpdateDefectTableBatch(d2, myjob2.myTable, delta); break;
+                case 3: if (myjob3 != null && checkBox56.CheckState == CheckState.Checked) UpdateDefectTableBatch(d3, myjob3.myTable, delta); break;
+                case 4: if (myjob4 != null && checkBox57.CheckState == CheckState.Checked) UpdateDefectTableBatch(d4, myjob4.myTable, delta); break;
+                case 5: if (myjob5 != null && checkBox58.CheckState == CheckState.Checked) UpdateDefectTableBatch(d5, myjob5.myTable, delta); break;
+                case 6: if (myjob6 != null && checkBox59.CheckState == CheckState.Checked) UpdateDefectTableBatch(d6, myjob6.myTable, delta); break;
+                case 7: if (myjob7 != null && checkBox60.CheckState == CheckState.Checked) UpdateDefectTableBatch(d7, myjob7.myTable, delta); break;
+                case 8: if (myjob8 != null && checkBox61.CheckState == CheckState.Checked) UpdateDefectTableBatch(d8, myjob8.myTable, delta); break;
+            }
+        }
+
+        // ch:v1.3.65 P1 缺陷表批量增量：同键一次累加到目标值，只扫一遍行（与 UpdateDefectTable 同一格式与兜底行清理）。
+        private void UpdateDefectTableBatch(Dictionary<string, int> d, DataTable tbl, Dictionary<string, int> delta)
+        {
+            try
+            {
+                if (d == null || tbl == null)
+                    return;
+                if (tbl.Columns.Count > 0 && tbl.Rows.Count > 0)
+                {
+                    object head = tbl.Rows[0][0];
+                    if (head == null || Convert.IsDBNull(head))
+                        tbl.Rows.RemoveAt(0); // ch:剔除初始化残留的空行（与 UpdateDefectTable 一致）
+                }
+                foreach (KeyValuePair<string, int> kv in delta)
+                {
+                    if (kv.Value <= 0)
+                        continue;
+                    string key = kv.Key ?? "";
+                    int cur;
+                    if (d.TryGetValue(key, out cur))
+                        d[key] = cur + kv.Value;
+                    else
+                        d[key] = kv.Value;
+                    bool found = false;
+                    foreach (DataRow r in tbl.Rows)
+                    {
+                        if (string.Equals(r[0].ToString(), key, StringComparison.Ordinal))
+                        {
+                            r[1] = d[key].ToString();
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                        tbl.Rows.Add(key, d[key].ToString());
+                }
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("缺陷表批量更新异常:" + ex.Message); }
+        }
+
         List<FileInfo> ls1 = new List<FileInfo>();
         List<FileInfo> ls2 = new List<FileInfo>();
         string day1;
@@ -4953,10 +5148,20 @@ namespace WindowsFormsApplication1
                                 //   遍历本体在 gongjukuai 内经 BeginInvoke 落 UI 队列执行，而排空本身跑在 UI 线程
                                 //   （FormClosing/FormClosed 调用），若让排空等待 UI 队列里的回调会自锁死等；
                                 //   策略：投递前计数保证时序，投递后的遍历由封送体内 closing 门闩让路（见 gongjukuai 起始守卫）。
-                                RunAsyncTail(() =>
+                                // ch:v1.3.65 P1 限频：gongjukuai 在 UI 线程遍历整棵工具树并改控件（含多层嵌套 Tools），
+                                //   高触发率×多相机时每帧一次会把 UI 线程占满 → 界面无响应。每相机 200ms 最多一次，
+                                //   状态灯仍有 5Hz 刷新；只影响显示，不影响检测/输出/存图。
+                                int toolUiCam = CameraIndexFromPath(myjob.path_number);
+                                int nowToolUi = Environment.TickCount;
+                                if (toolUiCam == 0 || unchecked(nowToolUi - _lastToolUiMs[toolUiCam - 1]) >= 200)
                                 {
-                                    gongjukuai(myjob.path_number, tempout1);
-                                });
+                                    if (toolUiCam != 0)
+                                        _lastToolUiMs[toolUiCam - 1] = nowToolUi;
+                                    RunAsyncTail(() =>
+                                    {
+                                        gongjukuai(myjob.path_number, tempout1);
+                                    });
+                                }
                             }
                             // ch:R43 P1-1 每帧无条件生成时间戳：原实现只在 trrigerEn=true 时赋值，连续运行(trrigerEn=false)下
                             //   temptime 恒为空串，cuntu_fangfa 解析必抛异常被吞，表现为"配了存图但一张都没有"
@@ -5005,10 +5210,13 @@ namespace WindowsFormsApplication1
                                     break;
                             }
                             #endregion
-                            // ch:R42 刻意不入排空尾(_asyncTailBusy)：本任务只累加各相机 oksum/sum/rate 内存计数并刷表格行，
+                            // ch:R42 刻意不入排空尾(_asyncTailBusy)：本段只累加各相机 oksum/sum/rate 内存计数并登记 UI 缓冲，
                             //   不触 VisionPro 方案、相机句柄、socket 或共享 teardown 对象——关窗 Shutdown 与它无并发冲突；
                             //   若日后开始触碰方案/设备/共享 teardown 对象，必须改用 RunAsyncTail 纳入排空（审查确认项）。
-                            Task.Run(() =>
+                            // ch:v1.3.65 P1 由每帧 Task.Run 改为检测线程内联：8 相机高帧率时原实现每秒向线程池投递
+                            //   数百个任务，与存图/通讯尾任务抢线程，慢盘时任务排队并持有图像 → 内存上涨直至闪退；
+                            //   本段已是纯内存操作（微秒级），内联执行无阻塞风险。
+                            ((Action)(() =>
                             {
                                 try
                                 {
@@ -5062,86 +5270,15 @@ namespace WindowsFormsApplication1
                                         {
                                             if (myjob.trrigerEn == true || myjob.triggerMode == "通讯触发")
                                             {
-                                                #region 最近5次记录
-                                                // ch:v1.3.51 P2-13 8 路统一：整段并入一次 BeginInvoke，在 UI 线程读控件+写控件。
-                                                //   原 1~6 路在池线程直读 Items/CheckState（可能读到前帧排队写入前的旧值，未来若 Clear 还会越界）；
-                                                //   原 7/8 路数组快照为"Clone 后逐格写"，相邻帧 Task 并发会互相覆盖（非原子移位）。
-                                                //   合并后每帧 UI 消息从 5 条降为 1 条，后台不再触碰控件集合。
-                                                {
-                                                    string statPath = myjob.path_number;
-                                                    string statRec = temptime + ":" + cuowu1 + ":" + jobnumber;
-                                                    try
-                                                    {
-                                                        if (IsHandleCreated)
-                                                            BeginInvoke(new Action(() => UpdateRecentRecords(statPath, statRec)));
-                                                    }
-                                                    catch (Exception ex) { MsgErroeLog.WriteLog("最近5次记录投递失败:" + ex.Message); }
-                                                }
+                                                #region 最近5次记录 + 界面表格统计（合并缓冲）
+                                                // ch:v1.3.65 P1 原每个 NG 帧发 2 条 BeginInvoke，高帧率×多相机时 UI 消息队列被挤爆
+                                                //   （窗口「无响应」）后任务继续堆积、内存上涨直至闪退。现改为检测线程只写每相机内存缓冲，
+                                                //   由 _camStatsUiTimer(200ms) 在 UI 线程合并刷新：缺陷计数按增量累加不丢，显示最多滞后 200ms。
+                                                AccumulateCameraNgUi(myjob.path_number,
+                                                    temptime + ":" + cuowu1 + ":" + jobnumber, cuowu1);
                                                 #endregion
-                                                #region 界面表格统计
-                                                // ch:v1.3.53 P3-1 8 路 CheckState 读取移入 BeginInvoke（UI 线程）：
-                                                //   原在池线程直接读 checkBoxN.CheckState 属不受支持的跨线程访问，可能读到过期值。
-                                                switch (myjob.path_number)
-                                                {
-                                                    case "1":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox11.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d1, myjob1.myTable, cuowu1); // ch:R13 增量更新：原地改计数/追加，去掉 Visible 开关与 Rows.Clear 全量重建
-                                                        }));
-                                                        break;
-                                                    case "2":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox8.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d2, myjob2.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "3":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox56.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d3, myjob3.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "4":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox57.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d4, myjob4.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "5":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox58.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d5, myjob5.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "6":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox59.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d6, myjob6.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "7":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox60.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d7, myjob7.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                    case "8":
-                                                        this.BeginInvoke(new Action(() =>
-                                                        {
-                                                            if (checkBox61.CheckState == CheckState.Checked)
-                                                                UpdateDefectTable(d8, myjob8.myTable, cuowu1);
-                                                        }));
-                                                        break;
-                                                }
                                             }
-                                            #endregion
+
                                             myjob.out_end = 8;
                                         }
                                     }
@@ -5185,7 +5322,8 @@ namespace WindowsFormsApplication1
                                     // IO 卡输出已移除（原 IOC0640 调用）
                                     MsgErroeLog.WriteLog("统计" + ex.Message + "相机" + myjob.path_number);
                                 };
-                            });
+                            }))();
+
                             if (yunxing || !yunxing)
                             {
                                 // ch:R42 刻意不入排空尾(_asyncTailBusy)：CSV/统计落账只做文件追加与内存计数
@@ -5265,20 +5403,49 @@ namespace WindowsFormsApplication1
                                     myjob.jiasu = true;
                                     if (displayRawImage)
                                     {
-                                        PictureBox disp = GetCameraPictureBox(myjob.path_number);
-                                        ICogImage showImg = tempimage;
-                                        if (showImg == null)
+                                        // ch:v1.3.65 P1 原图显示双通道：
+                                        //   ① 在线帧 + Mono8/BGR8：检测线程直接生成小图预览（4×4 块平均，5~16ms），
+                                        //      每相机独立 10fps 入队，UI 线程零转换；
+                                        //   ② 离线单图/其他像素格式/无需缩小：退回后台线程 ToBitmap+GDI+（慢但兼容）。
+                                        int previewCam = CameraIndexFromPath(myjob.path_number);
+                                        bool previewDue = !_displayPrepSuspended && previewCam >= 1 && previewCam <= 8
+                                            && unchecked(Environment.TickCount - _displayLastEnqueueMs[previewCam]) >= RawDisplayEnqueueIntervalMs;
+                                        if (previewDue)
                                         {
-                                            lock (myjob.blockLock) // ch:P2 Inputs 读同样需与通讯线程 SetBlockInputSafe 写串行（本轮补漏）
+                                            _displayLastEnqueueMs[previewCam] = Environment.TickCount;
+                                            Bitmap frameBmp = null;
+                                            if (myjob.trriger != 1 && previewCam >= 1 && previewCam <= 8)
                                             {
-                                                if (myjob.block.Inputs.Contains("Input"))
-                                                    showImg = myjob.block.Inputs["Input"].Value as ICogImage;
+                                                lock (_bmpLocks[previewCam - 1]) { frameBmp = bmp[previewCam - 1]; }
+                                            }
+                                            Bitmap preview = BuildPreviewBitmap(previewCam, frameBmp,
+                                                new Size(_displayPrepSizeW[previewCam], _displayPrepSizeH[previewCam]));
+                                            if (preview != null)
+                                            {
+                                                QueuePreparedRawPreview(myjob, preview);
+                                            }
+                                            else
+                                            {
+                                                PictureBox disp = GetCameraPictureBox(myjob.path_number);
+                                                ICogImage showImg = tempimage;
+                                                if (showImg == null)
+                                                {
+                                                    lock (myjob.blockLock) // ch:P2 Inputs 读同样需与通讯线程 SetBlockInputSafe 写串行（本轮补漏）
+                                                    {
+                                                        if (myjob.block.Inputs.Contains("Input"))
+                                                            showImg = myjob.block.Inputs["Input"].Value as ICogImage;
+                                                    }
+                                                }
+                                                if (showImg != null)
+                                                    QueueRawImageDisplay(disp, showImg, myjob);
+                                                else
+                                                    myjob.jiasu = false;
                                             }
                                         }
-                                        if (showImg != null)
-                                            QueueRawImageDisplay(disp, showImg, myjob);
                                         else
-                                            myjob.jiasu = false;
+                                        {
+                                            myjob.jiasu = false; // ch:未到该相机上屏节拍（默认 100ms）
+                                        }
                                     }
                                     else
                                     {
@@ -5326,8 +5493,33 @@ namespace WindowsFormsApplication1
                             }
                             if ((myjob.cuntu || cuntu == 1) && yunxing)
                             {
+                                // ch:v1.3.65 P1 老存图（cuntu/存图限制）按相机限流：该任务持有整帧 ICogImage 与
+                                //   CogImageFileBMP 写句柄，磁盘变慢/配额删除（Directory.GetFileSystemEntries 扫描）时
+                                //   无界积压会让在途帧数无上限、内存持续上涨直至闪退。超过 4 帧未写完则丢本帧并计数
+                                //   （存图是旁路；高负载下丢弃优于整机崩溃）。
+                                int legacySaveCam = CameraIndexFromPath(myjob.path_number);
+                                int legacySaveSlot = legacySaveCam - 1;
+                                bool legacyReserved = false;
+                                bool legacyAllow = true;
+                                if (legacySaveCam >= 1)
+                                {
+                                    legacyAllow = System.Threading.Interlocked.Increment(ref _legacySavePending[legacySaveSlot]) <= MaxLegacySavePendingPerCamera;
+                                    if (legacyAllow)
+                                        legacyReserved = true;
+                                    else
+                                        System.Threading.Interlocked.Decrement(ref _legacySavePending[legacySaveSlot]);
+                                }
+                                if (!legacyAllow)
+                                {
+                                    System.Threading.Interlocked.Increment(ref _legacySaveDropped[legacySaveSlot]);
+                                    LogLegacySaveDrop(legacySaveSlot);
+                                }
+                                else
+                                {
                                 RunAsyncTail(() =>
                                 {
+                                    try
+                                    {
                                     if (myjob.trrigerEn == true || myjob.triggerMode == "通讯触发" || cuntu == 1)
                                     {
                                         try
@@ -5527,7 +5719,15 @@ namespace WindowsFormsApplication1
                                             MsgErroeLog.WriteLog(ex.Message + "相机" + myjob.path_number + "存图");
                                         };
                                     }
+                                    }
+                                    finally
+                                    {
+                                        // ch:v1.3.65 P1 占位释放：正常/异常/提前返回都必须归还，否则该相机存图永久被限流。
+                                        if (legacyReserved)
+                                            System.Threading.Interlocked.Decrement(ref _legacySavePending[legacySaveSlot]);
+                                    }
                                 });
+                                }
                             }
                             // ch:铭泰定/转子定制存图：与 OK/NG 判定无关，通讯触发的每一帧都按 根目录\相机目录\日期\触发字符串\ 存一张
                             //   传图失败时 Input 里还是上一帧的旧图，存下去会把旧产品图当新产品归档，必须跳过
@@ -6422,6 +6622,7 @@ namespace WindowsFormsApplication1
             {
                 MsgErroeLog.WriteLog("软件关闭");
                 closing = true; // ch:通知后台监控线程退出
+                StopDisplayPrepWorker(); // ch:v1.3.65 P1 先停显示预处理线程（不再产生新贴图/新转换）
                 // ch:R14 通知配置窗停掉轮询/重连线程(lunxun_monitor、clientmonitor 原为 while(true))，
                 //   否则本窗体进入退出清理时它们还在发请求/重连，与关 socket 竞争
                 try { if (frm3 != null) frm3.RequestExit(); } catch { }
@@ -6432,6 +6633,10 @@ namespace WindowsFormsApplication1
                 {
                     if (_ocxYieldTimer != null)
                         _ocxYieldTimer.Stop();
+                    if (_camStatsUiTimer != null)
+                        _camStatsUiTimer.Stop(); // ch:v1.3.65 关闭流程停止统计 UI 定时器，避免刷新已释放控件
+                    if (_uiHeartbeatTimer != null)
+                        _uiHeartbeatTimer.Stop(); // ch:v1.3.65 UI 心跳定时器随关闭停止
                     if (_ioPulseTimer != null)
                     {
                         try { _ioPulseTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite); } catch { }
@@ -11499,6 +11704,11 @@ namespace WindowsFormsApplication1
         //   装得下/异常则原样交回 full，任何路径都不泄漏也不双重释放。
         private Bitmap DownscaleToBox(Bitmap full, Size boxSize)
         {
+            return DownscaleToBox(full, boxSize, System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear);
+        }
+
+        private Bitmap DownscaleToBox(Bitmap full, Size boxSize, System.Drawing.Drawing2D.InterpolationMode mode)
+        {
             if (full == null)
                 return null;
             try
@@ -11513,7 +11723,7 @@ namespace WindowsFormsApplication1
                 using (Graphics g = Graphics.FromImage(small))
                 {
                     g.Clear(Color.FromArgb(255, 60, 60, 60)); // ch:与渲染模式 CogRecordDisplay 背景一致
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                    g.InterpolationMode = mode;
                     g.DrawImage(full, 0, 0, w, h);
                 }
                 full.Dispose(); // ch:大图刚分配且无人引用，缩放成功立即归还，绝不留十几 MB 常驻
@@ -11547,6 +11757,10 @@ namespace WindowsFormsApplication1
         private Bitmap RasterizeRecordToBitmap(ICogRecord rec, Size viewSize)
         {
             if (rec == null)
+                return null;
+            // ch:v1.3.65 P1 关闭/释放过程中不再触碰 ActiveX 栅格器：RenderWait 的 DoEvents 会泵消息，
+            //   关闭流程可能在栅格中途销毁控件，继续置位/抓图会踩已释放对象（原生崩溃方向）。
+            if (closing || IsDisposed)
                 return null;
             InitLiveRecordRenderer();
             // ch:R29 句柄强制创建(替换上面旧的 CreateControl 空操作)：Visible=false 控件上 CreateControl 不建句柄，
@@ -11588,6 +11802,15 @@ namespace WindowsFormsApplication1
             //   与原图模式同一像素来源（image.ToBitmap() 独立位图，现场实证从不黑），宁可丢叠加图形也不黑屏
             //   （与 DownscaleToBox 同哲学）；缩放对齐 R15 语义，避免全分辨率图塞小框被裁。
             LogRenderFallbackThrottled();
+            // ch:v1.3.65 P1 兜底全局限流：直读兜底要在 UI 线程做整帧 ToBitmap+缩放（5MP 约 30~60ms/帧），
+            //   渲染持续失败时若每拍都兜底，UI 线程又被拖死。200ms 内只允许一次，其余保持旧画面。
+            int nowFb = Environment.TickCount;
+            if (unchecked(nowFb - _lastRecordFallbackMs) < 200)
+            {
+                _fbNoFrame++; // ch:R30 无帧计数(画面未更新，屏上是旧帧)
+                return null;
+            }
+            _lastRecordFallbackMs = nowFb;
             ICogImage img = TryGetRecordImage(rec);
             if (img == null)
             {
@@ -11613,6 +11836,8 @@ namespace WindowsFormsApplication1
             Exception lastEx = null;
             for (int i = 0; i < 5; i++)
             {
+                if (closing || IsDisposed)
+                    return false; // ch:v1.3.65 关闭中立即放弃，避免 DoEvents 后继续操作已销毁控件
                 try
                 {
                     _liveRecordRenderer.DrawingEnabled = false;
@@ -11638,9 +11863,12 @@ namespace WindowsFormsApplication1
         // ch:R28 渲染忙等待：Sleep 给异步渲染留时间 + DoEvents 泵消息(兼容消息驱动的渲染实现)。
         //   重入安全：仅在 KickOcxPaint 持有 _ocxPaintBusy=1 期间调用，DoEvents 里再进 Kick 会立即 return；
         //   期间 _ocxPaintingIdx 占位，本相机槽位不会被其他拍子抢走。
+        // ch:v1.3.65 关闭/释放中不再泵消息：DoEvents 会执行关闭流程投递的清理委托，导致栅格中途控件被销毁。
         private void RenderWait()
         {
             try { System.Threading.Thread.Sleep(6); } catch { }
+            if (closing || IsDisposed)
+                return;
             try { Application.DoEvents(); } catch { }
         }
 
@@ -11700,6 +11928,8 @@ namespace WindowsFormsApplication1
         //   仍见撕裂的漏点之一)。
         private Bitmap CaptureStableRecordBitmap(bool confirmStale)
         {
+            if (closing || IsDisposed)
+                return null;
             Bitmap prev = CaptureLiveRecord(false);
             if (prev == null)
                 return null;
@@ -11711,6 +11941,11 @@ namespace WindowsFormsApplication1
             }
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                if (closing || IsDisposed)
+                {
+                    prev.Dispose();
+                    return null; // ch:v1.3.65 关闭中放弃补抓，释放已持有的位图
+                }
                 Bitmap next = CaptureLiveRecord(true);
                 if (next == null)
                     break;
@@ -11898,8 +12133,10 @@ namespace WindowsFormsApplication1
             {
                 try { old.Dispose(); } catch (Exception ex) { new ErrorLog().WriteLog(ex.ToString()); }
             }
-            // ch:R31 ModbusTCP配置窗输出+原图模式：更新覆盖 Label（每帧上屏时同步刷新，避免画面切换后 Label 丢失/错位）
-            UpdateModbusOverlayLabels();
+            // ch:v1.3.65 P1 不再每次贴图都刷覆盖 Label：8 相机同拍时一次上屏会连带 8×8 个 Label 的
+            //   文本/尺寸/BringToFront/重绘（透明 Label 还会连带父窗口重绘），是高帧率下 UI 线程的固定开销。
+            //   覆盖层改由 500ms 定时器与切换显示/输出方式时刷新，画面上的 Label 是 PictureBox 子控件，
+            //   换图不会丢失/错位（原注释担心的场景不存在）。
         }
 
         // ch:R31/R32 创建/确保覆盖 Label 存在（WinForms 原生、运行时按相机画面创建，不写 resx）
@@ -12151,22 +12388,39 @@ namespace WindowsFormsApplication1
                     string fpsLine = "帧率 " + fpsShow + " fps";
                     if (_overlayFpsArr[cam - 1] - fpsShow >= 1)
                         fpsLine += "（采" + _overlayFpsArr[cam - 1] + "）";
-                    // ch:位置：画面中上——水平居中、垂直 8% 处（留白不遮关键特征）；长文本换行，最多 3 行
-                    lbl.Text = text + "\n" + fpsLine;
-                    lbl.ForeColor = _overlayFontColor;
+                    // ch:v1.3.65 P1 只在内容/布局真正变化时动控件：原实现每 500ms 对 8 个 Label 固定
+                    //   SetText/SetSize/BringToFront/Invalidate（透明 Label 还会连带父窗口重绘），
+                    //   在相机多、覆盖层激活时是持续的 UI 固定开销。
+                    string newText = text + "\n" + fpsLine;
+                    bool changed = lbl.Text != newText || !lbl.Visible;
+                    if (lbl.Text != newText)
+                        lbl.Text = newText;
+                    if (lbl.ForeColor != _overlayFontColor)
+                        lbl.ForeColor = _overlayFontColor;
                     if (lbl.Font.Size != _overlayFontSize)
                         lbl.Font = new Font(lbl.Font.FontFamily, _overlayFontSize, FontStyle.Bold);
+                    // ch:位置：画面中上——水平居中、垂直 8% 处（留白不遮关键特征）；长文本换行，最多 3 行
                     int w = Math.Max(40, box.ClientSize.Width - 8);
-                    lbl.Size = new Size(w, lbl.PreferredHeight + 4); // ch:先定宽(整行)再取 PreferredHeight → 自动换行
+                    int maxH = (int)(box.ClientSize.Height * 0.45);
+                    int hpH = Math.Min(lbl.PreferredHeight + 4, Math.Max(8, maxH));
                     int x = (box.ClientSize.Width - w) / 2;
                     if (x < 2) x = 2;
                     int y = Math.Max(2, (int)(box.ClientSize.Height * 0.08));
-                    lbl.Location = new Point(x, y);
-                    int maxH = (int)(box.ClientSize.Height * 0.45);
-                    if (lbl.Height > maxH) lbl.Height = maxH;
-                    lbl.Visible = true;
-                    lbl.BringToFront();
-                    lbl.Invalidate(); // ch:透明底色 Label 需自身重绘才能透出下方新图像
+                    Size newSize = new Size(w, hpH);
+                    Point newLoc = new Point(x, y);
+                    if (lbl.Size != newSize || lbl.Location != newLoc)
+                    {
+                        lbl.Size = newSize;
+                        lbl.Location = newLoc;
+                        changed = true;
+                    }
+                    if (!lbl.Visible)
+                        lbl.Visible = true;
+                    if (changed)
+                    {
+                        lbl.BringToFront();
+                        lbl.Invalidate(); // ch:透明底色 Label 需自身重绘才能透出下方新图像
+                    }
                 }
             }
             catch (Exception ex) { new ErrorLog().WriteLog("UpdateModbusOverlayLabels: " + ex.Message); }
@@ -12354,6 +12608,7 @@ namespace WindowsFormsApplication1
                 _ocxPaintBusy = 0;
                 _ocxPaintingIdx = 0;
             }
+            DiscardPreparedRawFrames(); // ch:v1.3.65 P1 清空后台预处理的待上屏原图，避免关闭后仍贴图/占内存
             if (_ocxYieldTimer != null)
                 _ocxYieldTimer.Stop();
         }
@@ -12415,9 +12670,13 @@ namespace WindowsFormsApplication1
             int interval = OcxMinIntervalMs;
             if (UserRecentlyInteracted() || _lastOcxPaintMs >= 30)
                 interval = OcxMinIntervalMs * 2;
-            _ocxYieldTimer.Interval = interval;
-            _ocxYieldTimer.Stop();
-            _ocxYieldTimer.Start();
+            // ch:v1.3.65 P1 已在计时的定时器不得重启：原实现每次 Stop+Start，
+            //   新显示链路每相机 10fps 入队（8 路≈80 次/秒）时会把 66ms 定时器不断重置 → 永远等不到 Tick，画面饿死。
+            if (!_ocxYieldTimer.Enabled)
+            {
+                _ocxYieldTimer.Interval = interval;
+                _ocxYieldTimer.Start();
+            }
         }
 
         private bool ShouldYieldBeforeNextPaint()
@@ -12520,6 +12779,17 @@ namespace WindowsFormsApplication1
                 ScheduleOcxPaint();
                 return;
             }
+            // ch:v1.3.65 P1 原图快路径：预处理线程已转成框尺寸小图，这里只赋值+重绘（8 路可一次拍完，亚毫秒级）。
+            //   记录渲染进行中（RenderWait 的 DoEvents 可能重入本方法）时不动画面，交给下一拍。
+            try
+            {
+                if (System.Threading.Volatile.Read(ref _ocxPaintBusy) == 0 && PaintPreparedRawFrames())
+                    _lastOcxKickMs = Environment.TickCount;
+            }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("原图上屏外层异常:" + ex.Message); // ch:不得把显示异常抛回消息泵（ThreadException 弹窗）
+            }
             ICogRecord rec = null;
             ICogImage rawImg = null;
             Myjob job = null;
@@ -12561,8 +12831,9 @@ namespace WindowsFormsApplication1
                 Bitmap bmp = null;
                 if (rawImg != null)
                 {
-                    bmp = DownscaleToBox(CopyCogImageToBitmap(rawImg), box.ClientSize); // ch:R15 原图先等比缩到框尺寸
-                    if (bmp != null) _fbRaw++; // ch:R30 原图上屏计数
+                    // ch:v1.3.65 P1 兼容兜底：原图不再在 UI 线程 ToBitmap+缩放，转交预处理线程（latest-wins），
+                    //   本拍不贴图，下一拍由 PaintPreparedRawFrames 统一贴上。
+                    QueueRawImageDisplay(box, rawImg, job);
                 }
                 else
                     bmp = RasterizeRecordToBitmap(rec, box.ClientSize);
@@ -12608,6 +12879,393 @@ namespace WindowsFormsApplication1
         }
 
 
+        // ch:v1.3.65 P1 缓存 8 个画面框的客户区尺寸：后台显示线程只读这两个数组，不跨线程访问控件。
+        private void HookDisplayBoxSizes()
+        {
+            PictureBox[] boxes = new PictureBox[] { null, pictureBoxCam1, pictureBoxCam2, pictureBoxCam3, pictureBoxCam4,
+                                                    pictureBoxCam5, pictureBoxCam6, pictureBoxCam7, pictureBoxCam8 };
+            for (int cam = 1; cam <= 8; cam++)
+            {
+                PictureBox box = boxes[cam];
+                if (box == null)
+                    continue;
+                PictureBox captured = box;
+                int slot = cam;
+                _displayPrepSizeW[slot] = Math.Max(1, captured.ClientSize.Width);
+                _displayPrepSizeH[slot] = Math.Max(1, captured.ClientSize.Height);
+                captured.SizeChanged += delegate
+                {
+                    _displayPrepSizeW[slot] = Math.Max(1, captured.ClientSize.Width);
+                    _displayPrepSizeH[slot] = Math.Max(1, captured.ClientSize.Height);
+                };
+            }
+        }
+
+        private void EnsureUiHeartbeat()
+        {
+            if (_uiHeartbeatTimer != null)
+                return;
+            _uiHeartbeatTimer = new System.Windows.Forms.Timer();
+            _uiHeartbeatTimer.Interval = 250;
+            _uiHeartbeatTimer.Tick += delegate { System.Threading.Volatile.Write(ref _uiHeartbeatTick, Environment.TickCount); };
+            _uiHeartbeatTimer.Start();
+            _uiHeartbeatWatch = new Thread(() =>
+            {
+                while (!closing)
+                {
+                    try { Thread.Sleep(500); } catch (Exception) { }
+                    if (closing)
+                        break;
+                    int last = System.Threading.Volatile.Read(ref _uiHeartbeatTick);
+                    if (last == 0)
+                        continue;
+                    int lag = unchecked(Environment.TickCount - last);
+                    if (lag >= 2000 && unchecked(Environment.TickCount - _uiStallLogMs) >= 10000)
+                    {
+                        _uiStallLogMs = Environment.TickCount;
+                        MsgErroeLog.WriteLog("UI 无响应告警：界面定时器已 " + lag + "ms 未跳动（>2s），最近一次记录上屏耗时 "
+                            + _lastOcxPaintMs + "ms；若持续出现请把本行前后日志发回");
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "UiHeartbeatWatch"
+            };
+            _uiHeartbeatWatch.Start();
+        }
+
+        private void StartDisplayPrepWorker()
+        {
+            if (_displayPrepThread != null && _displayPrepThread.IsAlive)
+                return;
+            _displayPrepThread = new Thread(DisplayPrepLoop)
+            {
+                IsBackground = true,
+                Name = "DisplayPrep",
+                // ch:显示是旁路，优先级低于检测/存图，避免抢 CPU 影响节拍
+                Priority = ThreadPriority.BelowNormal
+            };
+            _displayPrepThread.Start();
+        }
+
+        private int _displayDropLogMs;
+
+        // ch:v1.3.65 P1 显示预处理线程：每次只处理各相机「最新一帧」，处理期间来的新帧直接覆盖（不排队），
+        //   因此慢 PC/大图下内存不增长、延迟不累积；窗口最小化时跳过转换，恢复可见后自动继续。
+        private void DisplayPrepLoop()
+        {
+            while (!closing)
+            {
+                try { _displayPrepSignal.WaitOne(200); } catch (Exception) { }
+                if (closing)
+                    break;
+                if (_displayPrepSuspended)
+                    continue;
+                for (int cam = 1; cam <= 8; cam++)
+                {
+                    ICogImage src = null;
+                    int startVer = 0, w = 0, h = 0;
+                    lock (_displayPrepLock)
+                    {
+                        if (_displayPrepSrc[cam] == null)
+                            continue;
+                        src = _displayPrepSrc[cam];
+                        _displayPrepSrc[cam] = null; // ch:取走后新帧可继续覆盖，同一时刻只持一帧引用
+                        startVer = _displayPrepBmpVer[cam];
+                        w = _displayPrepSizeW[cam];
+                        h = _displayPrepSizeH[cam];
+                    }
+                    Bitmap prepared = null;
+                    try
+                    {
+                        Bitmap full = CopyCogImageToBitmap(src);
+                        // ch:预览图用 Bilinear（实测 5MP→600×450 约为 HighQualityBilinear 的一半耗时），
+                        //   只影响预览清晰度，不影响检测/存图使用的原图。
+                        prepared = DownscaleToBox(full, new Size(w, h), System.Drawing.Drawing2D.InterpolationMode.Bilinear);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Threading.Interlocked.Increment(ref _displayDropped[cam]);
+                        if (unchecked(Environment.TickCount - _displayDropLogMs) >= 5000)
+                        {
+                            _displayDropLogMs = Environment.TickCount;
+                            MsgErroeLog.WriteLog("原图预处理失败 相机" + cam + ":" + ex.Message);
+                        }
+                        continue;
+                    }
+                    if (prepared == null)
+                        continue;
+                    if (closing)
+                    {
+                        try { prepared.Dispose(); } catch { }
+                        break;
+                    }
+                    Bitmap stale = null;
+                    lock (_displayPrepLock)
+                    {
+                        if (_displayPrepBmpVer[cam] != startVer)
+                        {
+                            // ch:转换期间已有更新的快速预览上屏 → 本次慢速兜底结果作废（避免旧图覆盖新图）
+                            stale = prepared;
+                        }
+                        else
+                        {
+                            stale = _displayPrepBmp[cam];
+                            _displayPrepBmp[cam] = prepared;
+                            _displayPrepBmpVer[cam]++;
+                        }
+                    }
+                    if (stale != null)
+                    {
+                        try { stale.Dispose(); } catch { } // ch:未被 UI 取走的旧预览图/作废结果，安全释放
+                    }
+                    PostOcxKick();
+                }
+            }
+        }
+
+        // ch:v1.3.65 P1 后台线程请求上屏（去重）：同一时刻最多一条待处理 Kick 消息，杜绝消息洪泛。
+        private void PostOcxKick()
+        {
+            if (closing || IsDisposed || !IsHandleCreated)
+                return;
+            if (System.Threading.Interlocked.CompareExchange(ref _displayKickPosted, 1, 0) != 0)
+                return;
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    System.Threading.Interlocked.Exchange(ref _displayKickPosted, 0);
+                    KickOcxPaint();
+                }));
+            }
+            catch (Exception)
+            {
+                System.Threading.Interlocked.Exchange(ref _displayKickPosted, 0);
+            }
+        }
+
+        // ch:v1.3.65 P1 UI 线程：把所有已预处理好的原图一次贴上画面（8 路一次拍完，总成本亚毫秒级）。
+        private bool PaintPreparedRawFrames()
+        {
+            bool any = false;
+            bool minimized = WindowState == FormWindowState.Minimized;
+            for (int cam = 1; cam <= 8; cam++)
+            {
+                Bitmap bmp = null;
+                lock (_displayPrepLock)
+                {
+                    if (_displayPrepBmp[cam] == null || _displayPrepBmpVer[cam] <= _displayShownVer[cam])
+                        continue;
+                    bmp = _displayPrepBmp[cam];
+                    _displayPrepBmp[cam] = null;
+                    _displayShownVer[cam] = _displayPrepBmpVer[cam];
+                }
+                PictureBox box = GetCameraPictureBox(cam.ToString());
+                if (box == null || !box.Visible || minimized || CameraRoiOn(cam))
+                {
+                    try { bmp.Dispose(); } catch { }
+                    continue;
+                }
+                try
+                {
+                    SetPictureBoxImage(box, bmp);
+                    _fbRaw++; // ch:R30 原图上屏计数（沿用现场取证口径）
+                    any = true;
+                }
+                catch (Exception ex)
+                {
+                    // ch:v1.3.65 单个画面框异常（关闭中/已释放）不得中断其余相机上屏，也不得把异常抛回消息泵
+                    try { bmp.Dispose(); } catch { }
+                    MsgErroeLog.WriteLog("原图上屏异常 相机" + cam + ":" + ex.Message);
+                }
+            }
+            return any;
+        }
+
+        // ch:v1.3.65 P1 快速路径：检测线程直接从小图预览（4×4 块平均）上屏，不经 ICogImage/ToBitmap/GDI+。
+        //   与后台慢速兜底共用同一「待上屏位」，版本号单调递增，UI 永远取最新一张。
+        private void QueuePreparedRawPreview(Myjob job, Bitmap preview)
+        {
+            int cam = CameraIndexFromPath(job == null ? "" : job.path_number);
+            if (cam == 0 || preview == null)
+            {
+                if (job != null) job.jiasu = false;
+                if (preview != null) { try { preview.Dispose(); } catch { } }
+                return;
+            }
+            Bitmap stale = null;
+            lock (_displayPrepLock)
+            {
+                stale = _displayPrepBmp[cam];
+                _displayPrepBmp[cam] = preview;
+                _displayPrepBmpVer[cam]++;
+            }
+            if (stale != null)
+            {
+                try { stale.Dispose(); } catch { }
+            }
+            job.jiasu = false;
+            PostOcxKick();
+        }
+
+        // ch:v1.3.65 P1 快速预览缩放：LockBits + 复用缓冲做块平均降采样。
+        //   - 8bpp 单色约 5~8ms/帧、24bpp 彩色约 10~16ms/帧（GDI+ Bilinear 约 31ms、HighQuality 约 65ms）；
+        //   - 源缓冲/目标缓冲按相机复用，不产生 5~15MB/帧 的临时分配与 LOH 压力；
+        //   - 只支持相机直出的 Mono8 / BGR8（其余像素格式返回 null，由后台慢速兜底处理）。
+        //   调用点在检测线程的显示节拍上（每相机默认 10fps），失败只影响预览不影检测。
+        private Bitmap BuildPreviewBitmap(int cam, Bitmap src, Size boxSize)
+        {
+            if (cam < 1 || cam > 8 || src == null)
+                return null;
+            int bw = boxSize.Width, bh = boxSize.Height;
+            if (bw < 8 || bh < 8)
+                return null;
+            PixelFormat fmt = src.PixelFormat;
+            bool mono = fmt == PixelFormat.Format8bppIndexed;
+            bool color = fmt == PixelFormat.Format24bppRgb;
+            if (!mono && !color)
+                return null;
+            int sw = src.Width, sh = src.Height;
+            if (sw <= 0 || sh <= 0)
+                return null;
+            double scale = Math.Min(bw / (double)sw, bh / (double)sh);
+            int dw = Math.Max(1, (int)(sw * scale));
+            int dh = Math.Max(1, (int)(sh * scale));
+            if (dw >= sw && dh >= sh)
+                return null; // ch:不需要缩小（小图/ROI），交给兜底路径直接显示
+            Bitmap dst = null;
+            lock (_previewBufLocks[cam])
+            {
+                try
+                {
+                    BitmapData bd = src.LockBits(new Rectangle(0, 0, sw, sh), ImageLockMode.ReadOnly, fmt);
+                    try
+                    {
+                        int stride = Math.Abs(bd.Stride);
+                        int need = stride * sh;
+                        byte[] buf = _previewSrcBuf[cam];
+                        if (buf == null || buf.Length < need)
+                        {
+                            buf = new byte[need];
+                            _previewSrcBuf[cam] = buf;
+                        }
+                        Marshal.Copy(bd.Scan0, buf, 0, need);
+
+                        dst = new Bitmap(dw, dh, fmt);
+                        if (mono)
+                        {
+                            ColorPalette cp = dst.Palette;
+                            for (int i = 0; i < 256; i++) cp.Entries[i] = Color.FromArgb(i, i, i);
+                            dst.Palette = cp;
+                        }
+                        BitmapData dd = dst.LockBits(new Rectangle(0, 0, dw, dh), ImageLockMode.WriteOnly, fmt);
+                        try
+                        {
+                            int dstride = Math.Abs(dd.Stride);
+                            int outNeed = dstride * dh;
+                            byte[] outb = _previewDstBuf[cam];
+                            if (outb == null || outb.Length < outNeed)
+                            {
+                                outb = new byte[outNeed];
+                                _previewDstBuf[cam] = outb;
+                            }
+                            double sx = (double)sw / dw, sy = (double)sh / dh;
+                            for (int y = 0; y < dh; y++)
+                            {
+                                int y0 = (int)(y * sy), y1 = (int)((y + 1) * sy);
+                                if (y1 <= y0) y1 = y0 + 1;
+                                if (y1 > sh) y1 = sh;
+                                int orow = y * dstride;
+                                for (int x = 0; x < dw; x++)
+                                {
+                                    int x0 = (int)(x * sx), x1 = (int)((x + 1) * sx);
+                                    if (x1 <= x0) x1 = x0 + 1;
+                                    if (x1 > sw) x1 = sw;
+                                    if (mono)
+                                    {
+                                        int sum = 0, cnt = 0;
+                                        for (int yy = y0; yy < y1; yy++)
+                                        {
+                                            int row = yy * stride;
+                                            for (int xx = x0; xx < x1; xx++) { sum += buf[row + xx]; cnt++; }
+                                        }
+                                        outb[orow + x] = (byte)(sum / cnt);
+                                    }
+                                    else
+                                    {
+                                        int sb = 0, sg = 0, sr = 0, cnt = 0;
+                                        for (int yy = y0; yy < y1; yy++)
+                                        {
+                                            int row = yy * stride;
+                                            for (int xx = x0; xx < x1; xx++)
+                                            {
+                                                int si = row + xx * 3;
+                                                sb += buf[si]; sg += buf[si + 1]; sr += buf[si + 2]; cnt++;
+                                            }
+                                        }
+                                        int di = orow + x * 3;
+                                        outb[di] = (byte)(sb / cnt);
+                                        outb[di + 1] = (byte)(sg / cnt);
+                                        outb[di + 2] = (byte)(sr / cnt);
+                                    }
+                                }
+                            }
+                            Marshal.Copy(outb, 0, dd.Scan0, outNeed);
+                        }
+                        finally { dst.UnlockBits(dd); }
+                    }
+                    finally { src.UnlockBits(bd); }
+                    Bitmap ret = dst;
+                    dst = null; // ch:交出所有权，避免 catch 里误释放
+                    return ret;
+                }
+                catch (Exception ex)
+                {
+                    if (dst != null) { try { dst.Dispose(); } catch { } }
+                    System.Threading.Interlocked.Increment(ref _displayDropped[cam]);
+                    if (unchecked(Environment.TickCount - _displayDropLogMs) >= 5000)
+                    {
+                        _displayDropLogMs = Environment.TickCount;
+                        MsgErroeLog.WriteLog("快速预览失败 相机" + cam + ":" + ex.Message);
+                    }
+                    return null;
+                }
+            }
+        }
+
+        private void DiscardPreparedRawFrames()
+        {
+            lock (_displayPrepLock)
+            {
+                for (int cam = 1; cam <= 8; cam++)
+                {
+                    _displayPrepSrc[cam] = null;
+                    if (_displayPrepBmp[cam] != null)
+                    {
+                        try { _displayPrepBmp[cam].Dispose(); } catch { }
+                        _displayPrepBmp[cam] = null;
+                    }
+                }
+            }
+            // ch:v1.3.65 P1 停止采集/关闭时释放快速预览的复用缓冲（彩色 8 路约 120MB），下次开始再按需分配
+            for (int cam = 1; cam <= 8; cam++)
+            {
+                lock (_previewBufLocks[cam])
+                {
+                    _previewSrcBuf[cam] = null;
+                    _previewDstBuf[cam] = null;
+                }
+            }
+        }
+
+        private void StopDisplayPrepWorker()
+        {
+            try { _displayPrepSignal.Set(); } catch { }
+            DiscardPreparedRawFrames();
+        }
+
         private void QueueRawImageDisplay(PictureBox display, ICogImage image, Myjob job)
         {
             if (display == null || image == null || job == null)
@@ -12622,14 +13280,17 @@ namespace WindowsFormsApplication1
                 job.jiasu = false;
                 return;
             }
-            lock (_ocxPaintLock)
+            // ch:v1.3.65 P1 慢速兜底（离线单图/非常见像素格式）：登记最新一帧给后台线程 ToBitmap+GDI+。
+            //   入队节拍由调用方（getrecord 显示分支）统一判定；latest-wins 覆盖，不排队、内存恒定，
+            //   jiasu 登记后立即释放，检测线程不被显示拖住。
+            lock (_displayPrepLock)
             {
-                _pendingRawImg[idx] = image;
-                _pendingOcxRec[idx] = null;
-                _pendingOcxJob[idx] = job;
+                _displayPrepSrc[idx] = image;
             }
-            KickOcxPaint();
+            job.jiasu = false;
+            try { _displayPrepSignal.Set(); } catch (Exception) { }
         }
+
         // ch:P0-① 启动每相机检测工作线程（幂等；后台线程，随进程退出）
         private void StartDetectWorkers()
         {
@@ -12983,6 +13644,25 @@ namespace WindowsFormsApplication1
                     _perfTailCount[i] = 0;
                 }
                 sb.Append(" | 合计收").Append(totalGet).Append(" 丢").Append(totalDrop);
+                // ch:v1.3.65 P2 现场取证：内存/GC 与存图在途/丢弃数随同一行输出，出现"越来越慢/闪退"时可判断
+                //   是否由存图积压或内存上涨引起（老存图与定制存图分开统计，均在途上限 4/相机）。
+                try
+                {
+                    long ws = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64;
+                    long gc = GC.GetTotalMemory(false);
+                    int savePending = 0;
+                    long saveDropped = 0;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        savePending += System.Threading.Volatile.Read(ref _legacySavePending[i]);
+                        savePending += System.Threading.Volatile.Read(ref _customSavePending[i]);
+                        saveDropped += System.Threading.Interlocked.Read(ref _legacySaveDropped[i]);
+                        saveDropped += System.Threading.Interlocked.Read(ref _customSaveDropped[i]);
+                    }
+                    sb.Append(" | 内存").Append(ws >> 20).Append("MB 托管").Append(gc >> 20)
+                      .Append("MB 存图在途").Append(savePending).Append(" 存图累计丢").Append(saveDropped);
+                }
+                catch { }
                 if (anyBusy > 0)
                     sb.Append(" [警告:").Append(anyBusy).Append("路取流线程占用>=80%，已达采集瓶颈]");
                 // ch:R25 打印规则：开关开=异常才打(丢帧率≥1%/占用≥50%/检测≥35ms)+10分钟心跳；开关关=完全不打。
@@ -16542,6 +17222,12 @@ namespace WindowsFormsApplication1
         private readonly int[] _customSavePending = new int[8];
         private readonly long[] _customSaveDropped = new long[8];
 
+        // ch:v1.3.65 P1 老存图（cuntu）同款有界化：任务持有整帧图像写盘，慢盘时无界积压是内存上涨/闪退的高危路径。
+        private const int MaxLegacySavePendingPerCamera = 4;
+        private readonly int[] _legacySavePending = new int[8];
+        private readonly long[] _legacySaveDropped = new long[8];
+        private readonly int[] _legacySaveDropLogMs = new int[8];
+
         private bool TryReserveCustomSaveSlot(int camIndex)
         {
             while (true)
@@ -16954,6 +17640,18 @@ namespace WindowsFormsApplication1
             if (unchecked(now - _lastCustomSaveLogMs[idx]) < 3000) return;
             _lastCustomSaveLogMs[idx] = now;
             MsgErroeLog.WriteLog(message);
+        }
+
+        // ch:v1.3.65 P1 老存图积压丢帧日志（每相机 3s 限流）：现场据「累计丢弃」判断磁盘是否跟得上。
+        private void LogLegacySaveDrop(int camSlot)
+        {
+            if (camSlot < 0 || camSlot > 7)
+                return;
+            int now = Environment.TickCount;
+            if (unchecked(now - _legacySaveDropLogMs[camSlot]) < 3000) return;
+            _legacySaveDropLogMs[camSlot] = now;
+            MsgErroeLog.WriteLog("老存图积压丢帧 相机" + (camSlot + 1) + "：在途已达 " + MaxLegacySavePendingPerCamera
+                + "，累计丢弃 " + System.Threading.Interlocked.Read(ref _legacySaveDropped[camSlot]));
         }
 
         private int _lastSaveBmpFailLogMs = 0; // ch:R47 P1-7 存图失败日志限流（3s 一条，避免磁盘满时每帧刷日志）

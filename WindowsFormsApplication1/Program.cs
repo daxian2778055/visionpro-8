@@ -275,13 +275,30 @@ namespace WindowsFormsApplication1
             MessageBox.Show("程序发生未处理的异常，详细信息已写入日志文件与崩溃转储", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
+        // ch:v1.3.65 P0 UI 异常防护：ThreadException 里弹 MessageBox 会开嵌套消息循环，高频 UI 异常
+        //   （控件已释放、切方案期间越界等）时一层层嵌套 → 界面假死，堆栈持续增长可致闪退；
+        //   同时在 UI 线程写全量 MiniDump 会冻结界面数秒（转储含间接引用内存）。
+        //   现：日志 2 秒最多一条，弹窗 5 分钟最多一次，且不再在可恢复的 UI 异常上写转储
+        //   （异常堆栈已完整落日志；进程级未处理异常/原生崩溃仍走 WriteCrashDump）。
+        private static int _lastUiExceptionLogTick;
+        private static int _lastUiExceptionDialogTick;
         private static void Application_ThreadException(object sender, System.Threading.ThreadExceptionEventArgs e)
         {
             Exception error = e.Exception as Exception;
-            ErrorLog MsgErroeLog = new ErrorLog();
-            MsgErroeLog.WriteLog("未处理UI异常" + error);
-            WriteCrashDump(error);
-            MessageBox.Show("界面操作发生异常，详细信息已写入日志文件与崩溃转储", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            int now = Environment.TickCount;
+            int lastLog = System.Threading.Interlocked.CompareExchange(ref _lastUiExceptionLogTick, 0, 0);
+            if (lastLog == 0 || unchecked(now - lastLog) >= 2000)
+            {
+                System.Threading.Interlocked.Exchange(ref _lastUiExceptionLogTick, now);
+                ErrorLog MsgErroeLog = new ErrorLog();
+                MsgErroeLog.WriteLog("未处理UI异常" + error);
+            }
+            int lastDlg = System.Threading.Interlocked.CompareExchange(ref _lastUiExceptionDialogTick, 0, 0);
+            if (lastDlg == 0 || unchecked(now - lastDlg) >= 300000)
+            {
+                System.Threading.Interlocked.Exchange(ref _lastUiExceptionDialogTick, now);
+                MessageBox.Show("界面操作发生异常，详细信息已写入日志文件", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
     }
 }
