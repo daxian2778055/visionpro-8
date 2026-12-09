@@ -60,7 +60,6 @@ namespace WindowsFormsApplication1
         private CogRecordDisplay _liveRecordRenderer; // ch:现场画面隐藏栅格器，结果贴 PictureBox
         private readonly object _ocxPaintLock = new object();
         private readonly ICogRecord[] _pendingOcxRec = new ICogRecord[10];
-        private readonly ICogImage[] _pendingRawImg = new ICogImage[10];
         private readonly Myjob[] _pendingOcxJob = new Myjob[10];
         // ch:v1.3.65 P1 显示预处理线程（原图模式专用）：全分辨率 ToBitmap + 等比缩放到画面框尺寸原本全在
         //   UI 线程做。实测 5MP 彩色 → 600×450：HighQualityBilinear 约 55~65ms/帧（现场 PC 更慢），
@@ -843,70 +842,127 @@ namespace WindowsFormsApplication1
                             UpdateRecentRecords(cam.ToString(), records[i]);
                     }
                     if (delta != null)
-                        ApplyDefectDelta(cam, delta);
+                    {
+                        Dictionary<string, int> failed;
+                        ApplyDefectDelta(cam, delta, out failed);
+                        // ch:v1.3.66 P2-4 只把真正处理失败的键放回缓冲；检测线程期间新增的同键增量累加，不覆盖。
+                        if (failed != null && failed.Count > 0)
+                        {
+                            lock (buf.Sync)
+                            {
+                                foreach (KeyValuePair<string, int> kv in failed)
+                                {
+                                    int old;
+                                    buf.DefectDelta.TryGetValue(kv.Key, out old);
+                                    buf.DefectDelta[kv.Key] = old + kv.Value;
+                                }
+                            }
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
+                    // 整体异常（理论上 ApplyDefectDelta 内部已逐键捕获）时把整份 delta 放回，避免静默丢计数
+                    if (delta != null)
+                    {
+                        lock (buf.Sync)
+                        {
+                            foreach (KeyValuePair<string, int> kv in delta)
+                            {
+                                int old;
+                                buf.DefectDelta.TryGetValue(kv.Key, out old);
+                                buf.DefectDelta[kv.Key] = old + kv.Value;
+                            }
+                        }
+                    }
                     MsgErroeLog.WriteLog("统计UI刷新失败 cam=" + cam + ":" + ex.Message);
                 }
             }
         }
 
-        private void ApplyDefectDelta(int cam, Dictionary<string, int> delta)
+        private void ApplyDefectDelta(int cam, Dictionary<string, int> delta, out Dictionary<string, int> failed)
         {
+            failed = null;
             if (delta == null || delta.Count == 0)
                 return;
+            Myjob job = GetJobByCam(cam);
+            CheckBox enableCheck = null;
+            Dictionary<string, int> totals = null;
             switch (cam)
             {
-                case 1: if (myjob1 != null && checkBox11.CheckState == CheckState.Checked) UpdateDefectTableBatch(d1, myjob1.myTable, delta); break;
-                case 2: if (myjob2 != null && checkBox8.CheckState == CheckState.Checked) UpdateDefectTableBatch(d2, myjob2.myTable, delta); break;
-                case 3: if (myjob3 != null && checkBox56.CheckState == CheckState.Checked) UpdateDefectTableBatch(d3, myjob3.myTable, delta); break;
-                case 4: if (myjob4 != null && checkBox57.CheckState == CheckState.Checked) UpdateDefectTableBatch(d4, myjob4.myTable, delta); break;
-                case 5: if (myjob5 != null && checkBox58.CheckState == CheckState.Checked) UpdateDefectTableBatch(d5, myjob5.myTable, delta); break;
-                case 6: if (myjob6 != null && checkBox59.CheckState == CheckState.Checked) UpdateDefectTableBatch(d6, myjob6.myTable, delta); break;
-                case 7: if (myjob7 != null && checkBox60.CheckState == CheckState.Checked) UpdateDefectTableBatch(d7, myjob7.myTable, delta); break;
-                case 8: if (myjob8 != null && checkBox61.CheckState == CheckState.Checked) UpdateDefectTableBatch(d8, myjob8.myTable, delta); break;
+                case 1: enableCheck = checkBox11; totals = d1; break;
+                case 2: enableCheck = checkBox8; totals = d2; break;
+                case 3: enableCheck = checkBox56; totals = d3; break;
+                case 4: enableCheck = checkBox57; totals = d4; break;
+                case 5: enableCheck = checkBox58; totals = d5; break;
+                case 6: enableCheck = checkBox59; totals = d6; break;
+                case 7: enableCheck = checkBox60; totals = d7; break;
+                case 8: enableCheck = checkBox61; totals = d8; break;
             }
+            // ch:复选框未勾选/方案未加载属于“当前不统计”，不是失败：保持原行为直接丢弃本次 UI 增量。
+            if (job == null || enableCheck == null || enableCheck.CheckState != CheckState.Checked)
+                return;
+            UpdateDefectTableBatch(totals, job.myTable, delta, out failed);
         }
 
         // ch:v1.3.65 P1 缺陷表批量增量：同键一次累加到目标值，只扫一遍行（与 UpdateDefectTable 同一格式与兜底行清理）。
-        private void UpdateDefectTableBatch(Dictionary<string, int> d, DataTable tbl, Dictionary<string, int> delta)
+        // ch:v1.3.66 P2-4 逐键隔离异常：失败键通过 failed 返回并由调用方放回缓冲，不能因一行异常丢掉后续所有键。
+        private void UpdateDefectTableBatch(Dictionary<string, int> d, DataTable tbl,
+            Dictionary<string, int> delta, out Dictionary<string, int> failed)
         {
+            failed = null;
+            if (d == null || tbl == null)
+            {
+                failed = new Dictionary<string, int>(delta, StringComparer.Ordinal);
+                return;
+            }
             try
             {
-                if (d == null || tbl == null)
-                    return;
                 if (tbl.Columns.Count > 0 && tbl.Rows.Count > 0)
                 {
                     object head = tbl.Rows[0][0];
                     if (head == null || Convert.IsDBNull(head))
                         tbl.Rows.RemoveAt(0); // ch:剔除初始化残留的空行（与 UpdateDefectTable 一致）
                 }
-                foreach (KeyValuePair<string, int> kv in delta)
+            }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("缺陷表空行清理异常:" + ex.Message);
+            }
+            foreach (KeyValuePair<string, int> kv in delta)
+            {
+                if (kv.Value <= 0)
+                    continue;
+                try
                 {
-                    if (kv.Value <= 0)
-                        continue;
                     string key = kv.Key ?? "";
                     int cur;
-                    if (d.TryGetValue(key, out cur))
-                        d[key] = cur + kv.Value;
-                    else
-                        d[key] = kv.Value;
+                    if (!d.TryGetValue(key, out cur))
+                        cur = 0;
+                    int newTotal = cur + kv.Value;
                     bool found = false;
                     foreach (DataRow r in tbl.Rows)
                     {
                         if (string.Equals(r[0].ToString(), key, StringComparison.Ordinal))
                         {
-                            r[1] = d[key].ToString();
+                            r[1] = newTotal.ToString();
                             found = true;
                             break;
                         }
                     }
                     if (!found)
-                        tbl.Rows.Add(key, d[key].ToString());
+                        tbl.Rows.Add(key, newTotal.ToString());
+                    // ch:UI 行写入成功后才提交字典计数；失败键放回缓冲重试时不会重复累加。
+                    d[key] = newTotal;
+                }
+                catch (Exception ex)
+                {
+                    if (failed == null)
+                        failed = new Dictionary<string, int>(StringComparer.Ordinal);
+                    failed[kv.Key ?? ""] = kv.Value;
+                    MsgErroeLog.WriteLog("缺陷表增量更新异常 key=" + (kv.Key ?? "") + ":" + ex.Message);
                 }
             }
-            catch (Exception ex) { MsgErroeLog.WriteLog("缺陷表批量更新异常:" + ex.Message); }
         }
 
         List<FileInfo> ls1 = new List<FileInfo>();
@@ -5426,7 +5482,6 @@ namespace WindowsFormsApplication1
                                             }
                                             else
                                             {
-                                                PictureBox disp = GetCameraPictureBox(myjob.path_number);
                                                 ICogImage showImg = tempimage;
                                                 if (showImg == null)
                                                 {
@@ -5437,7 +5492,7 @@ namespace WindowsFormsApplication1
                                                     }
                                                 }
                                                 if (showImg != null)
-                                                    QueueRawImageDisplay(disp, showImg, myjob);
+                                                    QueueRawImageDisplay(showImg, myjob);
                                                 else
                                                     myjob.jiasu = false;
                                             }
@@ -5515,6 +5570,8 @@ namespace WindowsFormsApplication1
                                     LogLegacySaveDrop(legacySaveSlot);
                                 }
                                 else
+                                {
+                                try
                                 {
                                 RunAsyncTail(() =>
                                 {
@@ -5724,9 +5781,24 @@ namespace WindowsFormsApplication1
                                     {
                                         // ch:v1.3.65 P1 占位释放：正常/异常/提前返回都必须归还，否则该相机存图永久被限流。
                                         if (legacyReserved)
+                                        {
+                                            legacyReserved = false; // ch:v1.3.66 防止外层 catch 重复递减
                                             System.Threading.Interlocked.Decrement(ref _legacySavePending[legacySaveSlot]);
+                                        }
                                     }
                                 });
+                                }
+                                catch
+                                {
+                                    // ch:v1.3.66 P2-2 Task.Run 启动失败时 lambda 的 finally 不会执行，
+                                    //   必须在这里同步归还占位，否则累计 4 次后该相机老存图永久被限流。
+                                    if (legacyReserved)
+                                    {
+                                        legacyReserved = false;
+                                        System.Threading.Interlocked.Decrement(ref _legacySavePending[legacySaveSlot]);
+                                    }
+                                    throw;
+                                }
                                 }
                             }
                             // ch:铭泰定/转子定制存图：与 OK/NG 判定无关，通讯触发的每一帧都按 根目录\相机目录\日期\触发字符串\ 存一张
@@ -12527,7 +12599,13 @@ namespace WindowsFormsApplication1
                 for (int i = 0; i < 8; i++)
                     if (System.Threading.Volatile.Read(ref _detectBusy[i]) == 1) { busy = true; break; }
                 bool tailBusy = System.Threading.Volatile.Read(ref _asyncTailBusy) > 0; // ch:R40 H2 异步尾在途
-                if (!running && !busy && !tailBusy)
+                // ch:v1.3.66 P1-2 检测已停时，丢弃后台线程尚未取走的显示源（仅清引用，不释放 ICogImage）。
+                //   最小化时显示线程会暂缓处理，若不清，Shutdown 后恢复窗口可能继续转换旧方案图像。
+                if (!running && !busy)
+                    DiscardPendingDisplaySources();
+                // ch:v1.3.66 P1-2 后台显示转换也使用 ICogImage，必须纳入同一排空门槛
+                bool displayBusy = System.Threading.Volatile.Read(ref _displayPrepBusy) != 0;
+                if (!running && !busy && !tailBusy && !displayBusy)
                     return true;
                 Thread.Sleep(10);
             }
@@ -12569,7 +12647,7 @@ namespace WindowsFormsApplication1
             int n = 0;
             for (int i = 1; i <= 8; i++)
             {
-                if (_pendingOcxRec[i] != null || _pendingRawImg[i] != null)
+                if (_pendingOcxRec[i] != null)
                     n++;
             }
             return n;
@@ -12584,7 +12662,7 @@ namespace WindowsFormsApplication1
                 return false;
             lock (_ocxPaintLock)
             {
-                if (_pendingOcxRec[idx] != null || _pendingRawImg[idx] != null)
+                if (_pendingOcxRec[idx] != null)
                     return true;
                 if (_ocxPaintingIdx == idx)
                     return true;
@@ -12599,7 +12677,6 @@ namespace WindowsFormsApplication1
                 for (int i = 1; i <= 8; i++)
                 {
                     _pendingOcxRec[i] = null;
-                    _pendingRawImg[i] = null;
                     Myjob pendingJob = _pendingOcxJob[i];
                     _pendingOcxJob[i] = null;
                     if (pendingJob != null)
@@ -12723,7 +12800,6 @@ namespace WindowsFormsApplication1
             lock (_ocxPaintLock)
             {
                 _pendingOcxRec[idx] = temprecord;
-                _pendingRawImg[idx] = null;
                 _pendingOcxJob[idx] = job;
             }
             KickOcxPaint();
@@ -12740,7 +12816,6 @@ namespace WindowsFormsApplication1
                     Myjob pj = _pendingOcxJob[i];
                     if (pj == null) continue;
                     _pendingOcxRec[i] = null;
-                    _pendingRawImg[i] = null;
                     _pendingOcxJob[i] = null;
                     pj.jiasu = false;
                 }
@@ -12791,7 +12866,6 @@ namespace WindowsFormsApplication1
                 MsgErroeLog.WriteLog("原图上屏外层异常:" + ex.Message); // ch:不得把显示异常抛回消息泵（ThreadException 弹窗）
             }
             ICogRecord rec = null;
-            ICogImage rawImg = null;
             Myjob job = null;
             lock (_ocxPaintLock)
             {
@@ -12800,17 +12874,15 @@ namespace WindowsFormsApplication1
                 for (int n = 0; n < 8; n++)
                 {
                     _ocxPaintRr = _ocxPaintRr % 8 + 1;
-                    if (_pendingOcxRec[_ocxPaintRr] == null && _pendingRawImg[_ocxPaintRr] == null)
+                    if (_pendingOcxRec[_ocxPaintRr] == null)
                         continue;
                     rec = _pendingOcxRec[_ocxPaintRr];
-                    rawImg = _pendingRawImg[_ocxPaintRr];
                     job = _pendingOcxJob[_ocxPaintRr];
                     _pendingOcxRec[_ocxPaintRr] = null;
-                    _pendingRawImg[_ocxPaintRr] = null;
                     _pendingOcxJob[_ocxPaintRr] = null;
                     break;
                 }
-                if (job == null || (rec == null && rawImg == null))
+                if (job == null || rec == null)
                     return;
                 _ocxPaintBusy = 1;
                 _ocxPaintingIdx = _ocxPaintRr;
@@ -12828,15 +12900,7 @@ namespace WindowsFormsApplication1
                 {
                     try { box.CreateControl(); } catch (Exception ex) { new ErrorLog().WriteLog(ex.ToString()); }
                 }
-                Bitmap bmp = null;
-                if (rawImg != null)
-                {
-                    // ch:v1.3.65 P1 兼容兜底：原图不再在 UI 线程 ToBitmap+缩放，转交预处理线程（latest-wins），
-                    //   本拍不贴图，下一拍由 PaintPreparedRawFrames 统一贴上。
-                    QueueRawImageDisplay(box, rawImg, job);
-                }
-                else
-                    bmp = RasterizeRecordToBitmap(rec, box.ClientSize);
+                Bitmap bmp = RasterizeRecordToBitmap(rec, box.ClientSize);
                 if (bmp != null)
                     SetPictureBoxImage(box, bmp);
             }
@@ -12950,6 +13014,9 @@ namespace WindowsFormsApplication1
         }
 
         private int _displayDropLogMs;
+        // ch:v1.3.66 P1-2 后台显示线程是否正在使用 ICogImage（ToBitmap/GDI+）。
+        //   关闭排空必须等待它归零，否则 manager1.Shutdown() 可能与 VisionPro 图像转换并发。
+        private int _displayPrepBusy;
 
         // ch:v1.3.65 P1 显示预处理线程：每次只处理各相机「最新一帧」，处理期间来的新帧直接覆盖（不排队），
         //   因此慢 PC/大图下内存不增长、延迟不累积；窗口最小化时跳过转换，恢复可见后自动继续。
@@ -12972,6 +13039,8 @@ namespace WindowsFormsApplication1
                             continue;
                         src = _displayPrepSrc[cam];
                         _displayPrepSrc[cam] = null; // ch:取走后新帧可继续覆盖，同一时刻只持一帧引用
+                        // ch:v1.3.66 在锁内取走 ICogImage 的同时置忙，消除“已出队但 _displayPrepBusy 尚未置 1”的排空窗口
+                        System.Threading.Interlocked.Exchange(ref _displayPrepBusy, 1);
                         startVer = _displayPrepBmpVer[cam];
                         w = _displayPrepSizeW[cam];
                         h = _displayPrepSizeH[cam];
@@ -12993,6 +13062,10 @@ namespace WindowsFormsApplication1
                             MsgErroeLog.WriteLog("原图预处理失败 相机" + cam + ":" + ex.Message);
                         }
                         continue;
+                    }
+                    finally
+                    {
+                        System.Threading.Interlocked.Exchange(ref _displayPrepBusy, 0);
                     }
                     if (prepared == null)
                         continue;
@@ -13110,9 +13183,9 @@ namespace WindowsFormsApplication1
             PostOcxKick();
         }
 
-        // ch:v1.3.65 P1 快速预览缩放：LockBits + 复用缓冲做块平均降采样。
-        //   - 8bpp 单色约 5~8ms/帧、24bpp 彩色约 10~16ms/帧（GDI+ Bilinear 约 31ms、HighQuality 约 65ms）；
-        //   - 源缓冲/目标缓冲按相机复用，不产生 5~15MB/帧 的临时分配与 LOH 压力；
+        // ch:v1.3.65 P1 快速预览缩放：LockBits + 复用缓冲做稀疏采样降采样。
+        //   - 只逐目标行拷贝源行，不再整帧 Copy，也不做源块均值；成本主要是目标像素写入；
+        //   - 源行缓冲/目标缓冲按相机复用，不产生 5~15MB/帧 的临时分配与 LOH 压力；
         //   - 只支持相机直出的 Mono8 / BGR8（其余像素格式返回 null，由后台慢速兜底处理）。
         //   调用点在检测线程的显示节拍上（每相机默认 10fps），失败只影响预览不影检测。
         private Bitmap BuildPreviewBitmap(int cam, Bitmap src, Size boxSize)
@@ -13143,15 +13216,16 @@ namespace WindowsFormsApplication1
                     BitmapData bd = src.LockBits(new Rectangle(0, 0, sw, sh), ImageLockMode.ReadOnly, fmt);
                     try
                     {
-                        int stride = Math.Abs(bd.Stride);
-                        int need = stride * sh;
-                        byte[] buf = _previewSrcBuf[cam];
-                        if (buf == null || buf.Length < need)
+                        int stride = bd.Stride;
+                        int rowBytes = Math.Abs(stride);
+                        // ch:v1.3.66 P1-3 不再整帧 Marshal.Copy（5MP 彩色约 15MB/次），
+                        //   只逐目标行拷贝对应的一行源数据；源行缓冲按相机复用。
+                        byte[] rowBuf = _previewSrcBuf[cam];
+                        if (rowBuf == null || rowBuf.Length < rowBytes)
                         {
-                            buf = new byte[need];
-                            _previewSrcBuf[cam] = buf;
+                            rowBuf = new byte[rowBytes];
+                            _previewSrcBuf[cam] = rowBuf;
                         }
-                        Marshal.Copy(bd.Scan0, buf, 0, need);
 
                         dst = new Bitmap(dw, dh, fmt);
                         if (mono)
@@ -13174,41 +13248,31 @@ namespace WindowsFormsApplication1
                             double sx = (double)sw / dw, sy = (double)sh / dh;
                             for (int y = 0; y < dh; y++)
                             {
-                                int y0 = (int)(y * sy), y1 = (int)((y + 1) * sy);
-                                if (y1 <= y0) y1 = y0 + 1;
-                                if (y1 > sh) y1 = sh;
+                                // ch:稀疏采样：每个目标像素取映射区域中心的一个源像素。
+                                //   不做 4×4 全量均值，避免在检测线程上为预览付出整帧遍历/除法成本；
+                                //   预览只用于观察，检测与存图始终使用原始全分辨率 Bitmap。
+                                int srcY = (int)((y + 0.5) * sy);
+                                if (srcY < 0) srcY = 0;
+                                if (srcY >= sh) srcY = sh - 1;
+                                IntPtr srcRow = IntPtr.Add(bd.Scan0, srcY * stride);
+                                Marshal.Copy(srcRow, rowBuf, 0, rowBytes);
                                 int orow = y * dstride;
                                 for (int x = 0; x < dw; x++)
                                 {
-                                    int x0 = (int)(x * sx), x1 = (int)((x + 1) * sx);
-                                    if (x1 <= x0) x1 = x0 + 1;
-                                    if (x1 > sw) x1 = sw;
+                                    int srcX = (int)((x + 0.5) * sx);
+                                    if (srcX < 0) srcX = 0;
+                                    if (srcX >= sw) srcX = sw - 1;
                                     if (mono)
                                     {
-                                        int sum = 0, cnt = 0;
-                                        for (int yy = y0; yy < y1; yy++)
-                                        {
-                                            int row = yy * stride;
-                                            for (int xx = x0; xx < x1; xx++) { sum += buf[row + xx]; cnt++; }
-                                        }
-                                        outb[orow + x] = (byte)(sum / cnt);
+                                        outb[orow + x] = rowBuf[srcX];
                                     }
                                     else
                                     {
-                                        int sb = 0, sg = 0, sr = 0, cnt = 0;
-                                        for (int yy = y0; yy < y1; yy++)
-                                        {
-                                            int row = yy * stride;
-                                            for (int xx = x0; xx < x1; xx++)
-                                            {
-                                                int si = row + xx * 3;
-                                                sb += buf[si]; sg += buf[si + 1]; sr += buf[si + 2]; cnt++;
-                                            }
-                                        }
+                                        int si = srcX * 3;
                                         int di = orow + x * 3;
-                                        outb[di] = (byte)(sb / cnt);
-                                        outb[di + 1] = (byte)(sg / cnt);
-                                        outb[di + 2] = (byte)(sr / cnt);
+                                        outb[di] = rowBuf[si];
+                                        outb[di + 1] = rowBuf[si + 1];
+                                        outb[di + 2] = rowBuf[si + 2];
                                     }
                                 }
                             }
@@ -13232,6 +13296,16 @@ namespace WindowsFormsApplication1
                     }
                     return null;
                 }
+            }
+        }
+
+        // ch:v1.3.66 只清待转换 ICogImage 引用；对象所有权属于 VisionPro block，绝不能在这里 Dispose。
+        private void DiscardPendingDisplaySources()
+        {
+            lock (_displayPrepLock)
+            {
+                for (int cam = 1; cam <= 8; cam++)
+                    _displayPrepSrc[cam] = null;
             }
         }
 
@@ -13263,12 +13337,20 @@ namespace WindowsFormsApplication1
         private void StopDisplayPrepWorker()
         {
             try { _displayPrepSignal.Set(); } catch { }
+            Thread worker = _displayPrepThread;
+            if (worker != null && worker.IsAlive)
+            {
+                // ch:v1.3.66 P1-2 必须等正在进行的 ICogImage.ToBitmap 结束；只 Set 事件不等待，
+                //   随后 manager1.Shutdown() 可能与 VisionPro 转换并发。
+                if (!worker.Join(3000))
+                    MsgErroeLog.WriteLog("显示预处理线程 3 秒未退出，关闭排空将按超时处理");
+            }
             DiscardPreparedRawFrames();
         }
 
-        private void QueueRawImageDisplay(PictureBox display, ICogImage image, Myjob job)
+        private void QueueRawImageDisplay(ICogImage image, Myjob job)
         {
-            if (display == null || image == null || job == null)
+            if (image == null || job == null)
             {
                 if (job != null)
                     job.jiasu = false;
@@ -13359,6 +13441,8 @@ namespace WindowsFormsApplication1
             // ch:性能埋点：记录本次回调占用海康 SDK 取流线程的时长
             long perfT0 = System.Diagnostics.Stopwatch.GetTimestamp();
             int perfIdx = -1;
+            // ch:v1.3.66 P1-1 产品码在真实帧进入处理时立即认领并出队；
+            //   之后无论该帧被检测接受还是丢弃，编码都不会留给下一帧。
             try
             {
                 int nIndex = (int)pUser;
@@ -13378,6 +13462,11 @@ namespace WindowsFormsApplication1
                     return;
                 }
                 ++m_nFrames[nIndex];
+                // ch:v1.3.66 P1-1 先认领产品码，再做背压/限速判断：丢弃帧同样消耗自己的编码。
+                bool productTriggerFrame = IsProductCodeTriggerFrame(nIndex + 1);
+                string claimedProductCode;
+                bool hasClaimedProductCode = _pendingProductCodes[nIndex].ClaimFrame(
+                    productTriggerFrame, Environment.TickCount, out claimedProductCode);
                 if (bmp[nIndex] != null || System.Threading.Volatile.Read(ref _detectBusy[nIndex]) != 0)
                 {
                     // ch:上一帧尚未处理完（含 P0-① 检测线程仍在处理），本帧被丢弃（背压）。统计丢帧数以判断节拍是否超限
@@ -13515,15 +13604,13 @@ namespace WindowsFormsApplication1
                         //   （v1.3.48 版本说明"保证不被后帧覆盖"的收尾）
                         if (System.Threading.Interlocked.CompareExchange(ref _pendingDetectJob[nIndex], job, null) != null)
                         {
-                            string ignoredCode;
-                            TryDequeueFrameProductCode(nIndex, out ignoredCode); // 背压丢帧：对应编码一并丢弃，不能留给下一帧
                             _perfDrop[nIndex]++;
                             ReleaseBmpSlotNow(nIndex);
                             return;
                         }
-                        string acceptedCode;
-                        _acceptedFrameHasProductCode[nIndex] = TryDequeueFrameProductCode(nIndex, out acceptedCode);
-                        _acceptedFrameProductCode[nIndex] = acceptedCode;
+                        // ch:产品码已在回调入口随本帧认领，直接绑定到该检测任务；后续帧无法覆盖。
+                        _acceptedFrameHasProductCode[nIndex] = hasClaimedProductCode;
+                        _acceptedFrameProductCode[nIndex] = claimedProductCode;
                         job.jieshouZifu = "null";
                         try { _detectSignal[nIndex].Set(); }
                         catch (Exception ex) { MsgErroeLog.WriteLog("检测通知异常:" + ex.Message); }
@@ -17346,57 +17433,43 @@ namespace WindowsFormsApplication1
         // ch:v1.3.64 P1-3 每个相机一个待消费产品编码队列：通讯轮询线程在软触发前入队，
         //   SDK 回调接受该帧时出队并随检测任务传递，getrecord 只使用帧局部快照。
         //   不再由存图阶段回读 job.triggerProductCode（共享字段会被后一产品覆盖）。
-        private readonly Queue<string>[] _pendingProductCodes = CreatePendingProductCodeQueues();
+        private readonly FrameProductCodeQueue[] _pendingProductCodes = CreatePendingProductCodeQueues();
         private readonly string[] _acceptedFrameProductCode = new string[8];
         private readonly bool[] _acceptedFrameHasProductCode = new bool[8];
-        private readonly object[] _productCodeLocks = new object[]
-        {
-            new object(), new object(), new object(), new object(),
-            new object(), new object(), new object(), new object()
-        };
         // 非字符串触发帧（固定 triggerZifu/手动/离线）在 getrecord 入口回退 vpp triggerZifu；
         // 该标志只用于区分"队列里没有编码"和"产品编码合法为空"，空编码不应回退旧值。
-        private static Queue<string>[] CreatePendingProductCodeQueues()
+        private static FrameProductCodeQueue[] CreatePendingProductCodeQueues()
         {
-            Queue<string>[] q = new Queue<string>[8];
-            for (int i = 0; i < 8; i++) q[i] = new Queue<string>();
+            FrameProductCodeQueue[] q = new FrameProductCodeQueue[8];
+            for (int i = 0; i < 8; i++)
+                q[i] = new FrameProductCodeQueue(FrameProductCodeQueue.DefaultTimeoutMs, FrameProductCodeQueue.DefaultMaxPending);
             return q;
+        }
+
+        // ch:v1.3.66 P1-1 只有触发拍照/通讯触发的帧才消费产品编码；连续运行的普通帧不得消费，
+        //   否则队列里的下一个产品码会被与触发无关的图像抢走。
+        private bool IsProductCodeTriggerFrame(int camIndex)
+        {
+            Myjob job = GetJobByCam(camIndex);
+            if (job == null)
+                return false;
+            return job.trrigerEn || job.triggerMode == "通讯触发" || job.triggerMode == "触发拍照";
         }
 
         private void EnqueueFrameProductCode(int camIndex, string code)
         {
             if (camIndex < 0 || camIndex >= 8) return;
-            lock (_productCodeLocks[camIndex])
-            {
-                Queue<string> q = _pendingProductCodes[camIndex];
-                // 背压最多 8 个待消费编码：检测排队最多 1 帧，正常不会积压；
-                // 超出说明触发后长期无帧，丢最旧编码并留日志，避免无界增长。
-                if (q.Count >= 8)
-                {
-                    q.Dequeue();
-                    LogCustomSave("产品编码队列溢出，丢弃最旧编码 cam=" + (camIndex + 1), camIndex);
-                }
-                q.Enqueue(code ?? "");
-            }
-        }
-
-        private bool TryDequeueFrameProductCode(int camIndex, out string code)
-        {
-            code = null;
-            if (camIndex < 0 || camIndex >= 8) return false;
-            lock (_productCodeLocks[camIndex])
-            {
-                if (_pendingProductCodes[camIndex].Count == 0) return false;
-                code = _pendingProductCodes[camIndex].Dequeue();
-                return true;
-            }
+            int discarded = _pendingProductCodes[camIndex].Enqueue(code, Environment.TickCount);
+            if (discarded > 0)
+                LogCustomSave("产品编码队列作废 " + discarded + " 个旧编码 cam=" + (camIndex + 1)
+                    + "（超时=" + FrameProductCodeQueue.DefaultTimeoutMs + "ms 或队列已满）", camIndex);
         }
 
         private void ClearFrameProductCodes()
         {
             for (int i = 0; i < 8; i++)
             {
-                lock (_productCodeLocks[i]) _pendingProductCodes[i].Clear();
+                _pendingProductCodes[i].Clear();
                 _acceptedFrameProductCode[i] = null;
                 _acceptedFrameHasProductCode[i] = false;
                 Myjob job = GetJobByCam(i + 1);
@@ -17408,19 +17481,7 @@ namespace WindowsFormsApplication1
         private void TryCancelPendingProductCode(int camIndex, string code)
         {
             if (camIndex < 0 || camIndex >= 8) return;
-            lock (_productCodeLocks[camIndex])
-            {
-                string[] items = _pendingProductCodes[camIndex].ToArray();
-                int removeAt = -1;
-                for (int i = items.Length - 1; i >= 0; i--)
-                {
-                    if (string.Equals(items[i], code, StringComparison.Ordinal)) { removeAt = i; break; }
-                }
-                if (removeAt < 0) return;
-                _pendingProductCodes[camIndex].Clear();
-                for (int i = 0; i < items.Length; i++)
-                    if (i != removeAt) _pendingProductCodes[camIndex].Enqueue(items[i]);
-            }
+            _pendingProductCodes[camIndex].CancelLatestMatching(code);
         }
 
         private Myjob GetJobByCam(int cam)
@@ -17482,13 +17543,6 @@ namespace WindowsFormsApplication1
             {
                 MsgErroeLog.WriteLog("字符串触发处理异常 cam=" + cameraText + ":" + ex.Message);
             }
-        }
-
-        /// <summary>ch:v1.3.60 存图文件夹名：字符串触发用收到的产品编码，否则仍用 vpp 的 triggerZifu。</summary>
-        private string ReadCustomSaveProductCode(Myjob job)
-        {
-            string code = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(job.triggerProductCode);
-            return code.Length > 0 ? code : ReadTriggerZifuSafe(job);
         }
 
         // ch:triggerZifu 是 vpp 里配置的触发字符串（与收到的 Modbus 字符串完全相等才触发），

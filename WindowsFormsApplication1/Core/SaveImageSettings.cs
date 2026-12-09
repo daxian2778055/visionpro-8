@@ -165,12 +165,18 @@ namespace WindowsFormsApplication1
         {
             if (s == null || write == null) return;
             var written = new List<string>();
+            // ch:v1.3.66 P2-1 旧值必须在“首次写该键之前”抓取。原实现失败回滚时才调用
+            //   readOldValue，而调用方传的是实时 INI 读取，读到的已是刚写入的新值 → 回滚无效。
+            var oldValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 Save(s, delegate (string key, string val)
                 {
-                    write(key, val);
+                    if (!oldValues.ContainsKey(key))
+                        oldValues[key] = readOldValue == null ? null : readOldValue(key);
+                    // ch:先登记再写：即使 write 内部已落盘但返回失败/抛异常，也会尝试回滚当前键
                     written.Add(key);
+                    write(key, val);
                 });
             }
             catch (Exception ex)
@@ -180,7 +186,9 @@ namespace WindowsFormsApplication1
                     string key = written[i];
                     try
                     {
-                        string oldVal = readOldValue == null ? null : readOldValue(key);
+                        string oldVal;
+                        if (!oldValues.TryGetValue(key, out oldVal))
+                            oldVal = null;
                         write(key, oldVal ?? "");
                     }
                     catch (Exception rbEx)
@@ -462,8 +470,11 @@ namespace WindowsFormsApplication1
     {
         private sealed class Entry
         {
+            public readonly object Sync = new object();
             public int Cursor;
             public DateTime LastTouched;
+            // ch:v1.3.66 P2-3 恢复探测在条目自己的锁内执行，不持有全局 entries 锁。
+            public int RestoreState; // 0=未探测 2=完成
         }
 
         private const int PruneThreshold = 4096;
@@ -474,20 +485,31 @@ namespace WindowsFormsApplication1
         {
             if (slots < 1) slots = 1;
             string key = (folder ?? "") + "|" + camIndex.ToString(CultureInfo.InvariantCulture);
+            Entry e;
             lock (_entries)
             {
-                Entry e;
                 if (!_entries.TryGetValue(key, out e))
                 {
                     e = new Entry();
-                    e.Cursor = DetectRestoredCursor(slots, slotExists);
                     _entries[key] = e;
+                }
+                e.LastTouched = now;
+                if (_entries.Count > PruneThreshold)
+                    Prune(now);
+            }
+
+            // ch:v1.3.66 P2-3 同目录+相机串行恢复/取号；慢盘探测只阻塞这一产品目录，
+            //   不再持有全局 _entries 锁，其他相机/产品目录可继续取槽位。
+            lock (e.Sync)
+            {
+                if (slotExists != null && e.RestoreState == 0)
+                {
+                    e.Cursor = DetectRestoredCursor(slots, slotExists);
+                    e.RestoreState = 2;
                 }
                 int slot = (e.Cursor % slots) + 1;
                 e.Cursor = (e.Cursor + 1) % slots;
                 e.LastTouched = now;
-                if (_entries.Count > PruneThreshold)
-                    Prune(now);
                 return slot;
             }
         }

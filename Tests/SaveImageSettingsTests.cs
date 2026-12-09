@@ -444,4 +444,32 @@ public class SaveImageSettingsTests
         Assert.Equal("old1", values["cam1_dir"]); // cam1_dir 在失败前已写，回滚为旧值
         Assert.False(values.ContainsKey("cam2_enabled"));
     }
+
+    [Fact]
+    public void SaveWithRollback_ReadsOldValueBeforeWrite_EvenWhenReadIsLiveStore()
+    {
+        // ch:v1.3.66 复现原缺陷：readOldValue 直接读实时存储，失败回滚时才读会拿到新值。
+        var live = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        live["root"] = @"D:\old-root";
+        live["cam1_dir"] = "old-dir";
+        var cfg = new SaveImageSettings { Root = @"E:\new-root" };
+        cfg.Cameras[0].Folder = "new-dir";
+        bool fail = false;
+
+        Action<string, string> write = delegate (string key, string val)
+        {
+            live[key] = val; // 模拟 INI：写入后立即更新，随后 readOldValue 读到的是新值
+            if (!fail && key == "cam1_dir")
+            {
+                fail = true;
+                throw new IOException("simulated write failure");
+            }
+        };
+
+        Assert.Throws<IOException>(() => SaveImageSettingsStore.SaveWithRollback(cfg, write,
+            key => live.TryGetValue(key, out string v) ? v : "", null));
+
+        Assert.Equal(@"D:\old-root", live["root"]);
+        Assert.Equal("old-dir", live["cam1_dir"]);
+    }
 }
