@@ -4,6 +4,8 @@ _backup_SQL/
 _backup_catchlog/
 *.bak
 *.bak_*
+*.saving
+备份/
 Form1.cs.bak_*
 
 # 构建产物 / IDE 临时

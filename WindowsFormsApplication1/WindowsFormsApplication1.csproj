@@ -568,6 +568,8 @@
     </Compile>
     <Compile Include="SaveImageWriter.cs" />
     <Compile Include="ClassIni.cs" />
+    <!-- ch:v1.3.68 方案保存原子写 + 滚动备份 -->
+    <Compile Include="AtomicFileSave.cs" />
     <Compile Include="ErrorLog.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>

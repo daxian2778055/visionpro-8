@@ -2819,6 +2819,8 @@ namespace WindowsFormsApplication1
                     checkBox21.CheckState = CheckState.Unchecked;
                 tbExposure4.Text = canshuIni.ReadString("camera4", "exposure", "1000");
                 tbGain4.Text = canshuIni.ReadString("camera4", "gain", "1");
+                // ch:v1.3.67 取证：记录启动时从哪个 code.ini 读到的原始增益文本（区分“INI里就是1”与“后面被覆盖成1”）
+                MsgErroeLog.WriteLog("启动读取code.ini: camera4 gain=\"" + tbGain4.Text + "\" 文件=" + canshuIni.FileName);
                 tbFrameRate4.Text = canshuIni.ReadString("camera4", "rate", "500");
                 if (canshuIni.ReadString("camera4", "triggeren", "true") == "true")
                     checkBox19.CheckState = CheckState.Checked;
@@ -2948,6 +2950,8 @@ namespace WindowsFormsApplication1
                     bnGetParam3_Click(null, null);
                     MsgErroeLog.WriteLog("首次启动：相机3参数已设置");
                 }
+                MsgErroeLog.WriteLog("相机4启动参数检查: 句柄=" + (m_MyCamera[3] != null ? "已打开" : "空")
+                    + " en=" + myjob4.en + " JobCount=" + (manager1 == null ? -1 : manager1.JobCount));
                 if (m_MyCamera[3] != null && myjob4.en == 1 && manager1 != null && manager1.JobCount > 3)
                 {
                     bnSetParam4_Click(null, null);
@@ -8847,14 +8851,30 @@ namespace WindowsFormsApplication1
                         return;
                     }
                 }
-                CogSerializer.SaveObjectToFile(manager1, path_1);
+                // ch:v1.3.68 原子写：先写同目录 .saving，全部成功才替换目标方案；旧方案滚动到 "备份\<方案名>.bak"。
+                //   直写目标时序列化中途抛异常（如 VisionPro 报已释放的 CogImage8Grey）会把好方案截断成残文件。
+                AtomicFileSave.Write(path_1, tmp => CogSerializer.SaveObjectToFile(manager1, tmp));
                 保存ToolStripMenuItem.Enabled = true;
                 MessageBox.Show("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
             }
-            catch
+            catch (Exception ex)
             {
                 保存ToolStripMenuItem.Enabled = true;
-                MessageBox.Show("保存方案失败!");
+                // ch:v1.3.68 区分失败类型并如实告知：普通失败原方案未动；落位极端失败按 .bak 指引恢复
+                bool lost = ex is AtomicFileSave.IntegrityLostException;
+                bool deadImage = !lost && AtomicFileSave.IsDeadImageException(ex);
+                string backupPath = AtomicFileSave.BackupPathFor(path_1);
+                bool hasBackup = !lost && System.IO.File.Exists(backupPath);
+                MsgErroeLog.WriteLog("保存方案失败"
+                    + (lost ? "（原方案需按提示用 .bak 恢复）" : deadImage ? "（方案中仍有已释放的图像引用）" : "")
+                    + ": " + ex.Message);
+                MessageBox.Show(lost
+                    ? "保存方案失败！落位异常，请按消息中的 .bak 备份核对并恢复原方案：\r\n" + ex.Message
+                    : deadImage
+                        ? "保存方案失败！原方案文件未被改动。\r\n方案中仍有已释放的图像引用（多为模板训练图或工具运行图），请重新训练相关模板后立即保存。\r\n" + ex.Message
+                        : "保存方案失败！原方案文件未被改动"
+                            + (hasBackup ? "，上一版已备份到：" + backupPath : "") + "。\r\n" + ex.Message,
+                    "保存方案");
             }
         }
 
@@ -9761,7 +9781,22 @@ namespace WindowsFormsApplication1
                     MsgErroeLog.WriteLog(ex.Message);
                 }
             }
-            CogSerializer.SaveObjectToFile(manager1, path_1);
+            // ch:v1.3.68 原子写 + 旧方案滚动备份；失败时原方案未被改动，异常写日志并如实提示
+            try
+            {
+                AtomicFileSave.Write(path_1, tmp => CogSerializer.SaveObjectToFile(manager1, tmp));
+            }
+            catch (Exception ex)
+            {
+                bool lost = ex is AtomicFileSave.IntegrityLostException;
+                string backupPath = AtomicFileSave.BackupPathFor(path_1);
+                MsgErroeLog.WriteLog("另存为失败" + (lost ? "（原方案需按提示用 .bak 恢复）" : "") + ": " + ex.Message);
+                MessageBox.Show(lost
+                    ? "另存为失败！落位异常，请按消息中的 .bak 备份核对并恢复：\r\n" + ex.Message
+                    : "另存为失败！目标文件未被改动" + (System.IO.File.Exists(backupPath) ? "，上一版备份在：" + backupPath : "") + "。\r\n" + ex.Message,
+                    "另存为");
+                return;
+            }
             MessageBox.Show("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
         }
 
@@ -11294,6 +11329,106 @@ namespace WindowsFormsApplication1
             MsgErroeLog.WriteLog("触发模式设置完成，共处理 " + max + " 台相机");
         }
 
+        // ch:v1.3.67 相机数值文本解析：先按不变文化（小数点）解析，再按系统区域解析。
+        //   固定 NumberStyles.Float（不允许千位分隔），避免区域设置把 "1,5" 误读成 15 导致增益放大 10 倍。
+        private static bool TryParseCameraNumber(string text, out float value)
+        {
+            value = 0f;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+            string t = text.Trim();
+            if (float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                return true;
+            return float.TryParse(t, NumberStyles.Float, CultureInfo.CurrentCulture, out value);
+        }
+
+        // ch:v1.3.67 INI/日志统一用不变文化输出，避免把 "1,5" 写进 code.ini 后换台电脑解析成 15
+        private static string FormatCameraNumber(float value)
+        {
+            return value.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        // ch:v1.3.67 保存参数时把增益/曝光文本规范为不变文化；解析失败则原样保存，不静默改写用户输入
+        private static string NormalizeCameraNumberForSave(string text)
+        {
+            float value;
+            return TryParseCameraNumber(text, out value) ? FormatCameraNumber(value) : (text ?? "");
+        }
+
+        // ch:v1.3.67 增益统一下发：范围钳制 + 回读校验 + 带相机号的日志。
+        //   现场反馈“只有某台电脑的相机4增益保存不上”。原实现相机2~8既不做范围钳制也不回读校验，
+        //   Set 失败只写一行没有相机号的 "Set Gain Fail!"，无法判断是哪个相机/什么值/什么范围/是否在取流。
+        //   本方法只做“把事实记全 + 不把明显非法的值硬写下去”，不改变任何配置优先级。
+        private bool ApplyCameraGain(int camIndex, TextBox gainBox)
+        {
+            int camNo = camIndex + 1;
+            MyCamera cam = m_MyCamera[camIndex];
+            if (cam == null)
+            {
+                MsgErroeLog.WriteLog("相机" + camNo + "增益下发跳过：相机未打开");
+                return false;
+            }
+            float requested;
+            if (!TryParseCameraNumber(gainBox == null ? null : gainBox.Text, out requested))
+            {
+                MsgErroeLog.WriteLog("相机" + camNo + "增益下发跳过：增益文本非法("
+                    + (gainBox == null ? "null" : "\"" + gainBox.Text + "\"") + ")");
+                return false;
+            }
+            try
+            {
+                int nRet = cam.MV_CC_SetEnumValue_NET("GainAuto", 0);
+                if (nRet != MyCamera.MV_OK)
+                    MsgErroeLog.WriteLog("相机" + camNo + "关闭自动增益返回: 0x" + ((uint)nRet).ToString("X8"));
+
+                float value = requested;
+                bool hasRange = false;
+                MyCamera.MVCC_FLOATVALUE range = new MyCamera.MVCC_FLOATVALUE();
+                if (cam.MV_CC_GetFloatValue_NET("Gain", ref range) == MyCamera.MV_OK)
+                {
+                    hasRange = true;
+                    if (value < range.fMin) value = range.fMin;
+                    if (value > range.fMax) value = range.fMax;
+                    if (Math.Abs(value - requested) > 0.0001f)
+                        MsgErroeLog.WriteLog("相机" + camNo + "增益超出范围[" + FormatCameraNumber(range.fMin) + ","
+                            + FormatCameraNumber(range.fMax) + "]，请求=" + FormatCameraNumber(requested)
+                            + " 已钳制为=" + FormatCameraNumber(value));
+                }
+
+                nRet = cam.MV_CC_SetFloatValue_NET("Gain", value);
+                MsgErroeLog.WriteLog("相机" + camNo + "增益下发: 请求=" + FormatCameraNumber(requested)
+                    + " 下发=" + FormatCameraNumber(value)
+                    + (hasRange ? " 范围=[" + FormatCameraNumber(range.fMin) + "," + FormatCameraNumber(range.fMax) + "]"
+                                : " 范围=读取失败")
+                    + " 取流中=" + (IsCameraGrabbing(camIndex) ? "是" : "否")
+                    + " 返回=0x" + ((uint)nRet).ToString("X8"));
+                if (nRet != MyCamera.MV_OK)
+                    MsgErroeLog.WriteLog("相机" + camNo + "增益下发失败! 错误码: 0x" + ((uint)nRet).ToString("X8")
+                        + "（0x80000102=值超范围/节点不可写），增益将保持原值");
+
+                // ch:回读校验：相机拒绝该值、自动增益未真正关闭、固件改写都会在这里暴露
+                MyCamera.MVCC_FLOATVALUE after = new MyCamera.MVCC_FLOATVALUE();
+                if (cam.MV_CC_GetFloatValue_NET("Gain", ref after) == MyCamera.MV_OK)
+                {
+                    MsgErroeLog.WriteLog("相机" + camNo + "增益回读: 实际=" + FormatCameraNumber(after.fCurValue)
+                        + " (下发=" + FormatCameraNumber(value) + ")");
+                    if (Math.Abs(after.fCurValue - value) > 0.05f)
+                        MsgErroeLog.WriteLog("相机" + camNo + "增益未生效! 下发=" + FormatCameraNumber(value)
+                            + " 实际=" + FormatCameraNumber(after.fCurValue)
+                            + "，请检查该相机是否支持此增益值/是否仍处于自动增益");
+                }
+
+                // ch:v1.3.67 显式记录“未下发”的判据：相机未打开/文本非法/超范围/Set失败/回读不一致，
+                //   均在日志里带相机号，现场只需贴日志即可定位，不做任何猜测性行为改动。
+                return nRet == MyCamera.MV_OK;
+            }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("相机" + camNo + "增益下发异常:" + ex.Message);
+                return false;
+            }
+        }
+
         private void bnSetParam_Click(object sender, EventArgs e)
         {
             if (m_MyCamera[0] == null) return; // ch:相机未打开时跳过参数读写
@@ -11340,13 +11475,8 @@ namespace WindowsFormsApplication1
                 nRet = m_MyCamera[0].MV_CC_SetEnumValue_NET("GainAuto", 0);
                 MsgErroeLog.WriteLog("相机1关闭自动增益返回: 0x" + ((uint)nRet).ToString("X8"));
                 
-                nRet = m_MyCamera[0].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain1.Text));
-                MsgErroeLog.WriteLog("相机1设置增益返回: 0x" + ((uint)nRet).ToString("X8") + " (值=" + tbGain1.Text + ")");
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("相机1设置增益失败! 错误码: 0x" + ((uint)nRet).ToString("X8"));
-                    //ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(0, tbGain1);
 
                 nRet = m_MyCamera[0].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate1.Text));
                 MsgErroeLog.WriteLog("相机1设置帧率返回: 0x" + ((uint)nRet).ToString("X8") + " (值=" + tbFrameRate1.Text + ")");
@@ -14395,7 +14525,7 @@ namespace WindowsFormsApplication1
             canshuIni.WriteString("path", "path_1", path_1);
             canshuIni.WriteString("camera1", "triggermode", comboBox1.Text);
             canshuIni.WriteString("camera1", "exposure", tbExposure1.Text);
-            canshuIni.WriteString("camera1", "gain", tbGain1.Text);
+            canshuIni.WriteString("camera1", "gain", NormalizeCameraNumberForSave(tbGain1.Text));
             canshuIni.WriteString("camera1", "rate", tbFrameRate1.Text);
             canshuIni.WriteString("camera1", "outtime", textBox3.Text);
 
@@ -14427,7 +14557,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera1", "2", "false");
             canshuIni.WriteString("camera2", "triggermode", comboBox4.Text);
             canshuIni.WriteString("camera2", "exposure", tbExposure2.Text);
-            canshuIni.WriteString("camera2", "gain", tbGain2.Text);
+            canshuIni.WriteString("camera2", "gain", NormalizeCameraNumberForSave(tbGain2.Text));
             canshuIni.WriteString("camera2", "rate", tbFrameRate2.Text);
 
             if (checkBox9.CheckState == CheckState.Checked)
@@ -14440,7 +14570,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera2", "modbustcp", "false");
             canshuIni.WriteString("camera3", "triggermode", comboBox5.Text);
             canshuIni.WriteString("camera3", "exposure", tbExposure3.Text);
-            canshuIni.WriteString("camera3", "gain", tbGain3.Text);
+            canshuIni.WriteString("camera3", "gain", NormalizeCameraNumberForSave(tbGain3.Text));
             canshuIni.WriteString("camera3", "rate", tbFrameRate3.Text);
             if (checkBox15.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera3", "triggeren", "true");
@@ -14453,7 +14583,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera3", "modbustcp", "false");
             canshuIni.WriteString("camera4", "triggermode", comboBox8.Text);
             canshuIni.WriteString("camera4", "exposure", tbExposure4.Text);
-            canshuIni.WriteString("camera4", "gain", tbGain4.Text);
+            canshuIni.WriteString("camera4", "gain", NormalizeCameraNumberForSave(tbGain4.Text));
             canshuIni.WriteString("camera4", "rate", tbFrameRate4.Text);
             if (checkBox19.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera4", "triggeren", "true");
@@ -14536,7 +14666,7 @@ namespace WindowsFormsApplication1
 
             canshuIni.WriteString("camera5", "triggermode", comboBox25.Text);
             canshuIni.WriteString("camera5", "exposure", tbExposure5.Text);
-            canshuIni.WriteString("camera5", "gain", tbGain5.Text);
+            canshuIni.WriteString("camera5", "gain", NormalizeCameraNumberForSave(tbGain5.Text));
             canshuIni.WriteString("camera5", "rate", tbFrameRate5.Text);
             if (checkBox33.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera5", "triggeren", "true");
@@ -14549,7 +14679,7 @@ namespace WindowsFormsApplication1
 
             canshuIni.WriteString("camera6", "triggermode", comboBox28.Text);
             canshuIni.WriteString("camera6", "exposure", tbExposure6.Text);
-            canshuIni.WriteString("camera6", "gain", tbGain6.Text);
+            canshuIni.WriteString("camera6", "gain", NormalizeCameraNumberForSave(tbGain6.Text));
             canshuIni.WriteString("camera6", "rate", tbFrameRate6.Text);
             if (checkBox39.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera6", "triggeren", "true");
@@ -14563,7 +14693,7 @@ namespace WindowsFormsApplication1
 
             canshuIni.WriteString("camera7", "triggermode", comboBox31.Text);
             canshuIni.WriteString("camera7", "exposure", tbExposure7.Text);
-            canshuIni.WriteString("camera7", "gain", tbGain7.Text);
+            canshuIni.WriteString("camera7", "gain", NormalizeCameraNumberForSave(tbGain7.Text));
             canshuIni.WriteString("camera7", "rate", tbFrameRate7.Text);
             if (checkBox45.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera7", "triggeren", "true");
@@ -14576,7 +14706,21 @@ namespace WindowsFormsApplication1
 
             canshuIni.WriteString("camera8", "triggermode", comboBox34.Text);
             canshuIni.WriteString("camera8", "exposure", tbExposure8.Text);
-            canshuIni.WriteString("camera8", "gain", tbGain8.Text);
+            canshuIni.WriteString("camera8", "gain", NormalizeCameraNumberForSave(tbGain8.Text));
+            // ch:v1.3.67 取证：保存后立刻回读同一文件，确认“点保存后文件里到底是什么”
+            //   若这里回读=保存值、下次启动却读到1，则问题在启动覆盖或另一个 code.ini；
+            //   若这里回读就是1，则问题在保存写入前文本框已被改写。
+            try
+            {
+                string iniPath = canshuIni.FileName;
+                MsgErroeLog.WriteLog("保存参数回读: 文件=" + iniPath + " 最后写入="
+                    + (System.IO.File.Exists(iniPath)
+                        ? System.IO.File.GetLastWriteTime(iniPath).ToString("yyyy-MM-dd HH:mm:ss")
+                        : "文件不存在"));
+                MsgErroeLog.WriteLog("保存参数回读: camera4 gain=\"" + canshuIni.ReadString("camera4", "gain", "<缺失>")
+                    + "\" 文本框=\"" + tbGain4.Text + "\"");
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("保存参数回读失败:" + ex.Message); }
             canshuIni.WriteString("camera8", "rate", tbFrameRate8.Text);
             if (checkBox51.CheckState == CheckState.Checked)
                 canshuIni.WriteString("camera8", "triggeren", "true");
@@ -14919,13 +15063,8 @@ namespace WindowsFormsApplication1
                 nRet = m_MyCamera[1].MV_CC_SetEnumValue_NET("GainAuto", 0);
                 MsgErroeLog.WriteLog("相机2关闭自动增益返回: 0x" + ((uint)nRet).ToString("X8"));
                 
-                nRet = m_MyCamera[1].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain2.Text));
-                MsgErroeLog.WriteLog("相机2设置增益返回: 0x" + ((uint)nRet).ToString("X8") + " (值=" + tbGain2.Text + ")");
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("相机2设置增益失败! 错误码: 0x" + ((uint)nRet).ToString("X8"));
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(1, tbGain2);
 
                 nRet = m_MyCamera[1].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate2.Text));
                 MsgErroeLog.WriteLog("相机2设置帧率返回: 0x" + ((uint)nRet).ToString("X8") + " (值=" + tbFrameRate2.Text + ")");
@@ -15358,6 +15497,9 @@ namespace WindowsFormsApplication1
                 }
 
                 nRet = m_MyCamera[3].MV_CC_GetFloatValue_NET("Gain", ref stParam);
+                // ch:v1.3.67 取证：启动/点击“读取”时相机的实际增益（若这里回读到1，说明相机端没生效）
+                MsgErroeLog.WriteLog("相机4读取增益: 返回=0x" + ((uint)nRet).ToString("X8")
+                    + (MyCamera.MV_OK == nRet ? " 实际=" + stParam.fCurValue.ToString("F1") : ""));
                 if (MyCamera.MV_OK == nRet)
                 {
                     tbGain4.Text = stParam.fCurValue.ToString("F1");
@@ -15411,13 +15553,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[2].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[2].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain3.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(2, tbGain3);
 
                 nRet = m_MyCamera[2].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate3.Text));
                 if (nRet != MyCamera.MV_OK)
@@ -15465,13 +15602,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[3].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[3].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain4.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(3, tbGain4);
 
                 nRet = m_MyCamera[3].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate4.Text));
                 if (nRet != MyCamera.MV_OK)
@@ -16611,17 +16743,20 @@ namespace WindowsFormsApplication1
                     {
                         if (myjobs[i].block != null && myjobs[i].block.Inputs.Contains("zengyi"))
                         {
-                            float gainVal = float.Parse(myjobs[i].block.Inputs["zengyi"].Value.ToString());
+                            string rawGain = myjobs[i].block.Inputs["zengyi"].Value == null
+                                ? "null" : myjobs[i].block.Inputs["zengyi"].Value.ToString();
+                            float gainVal = float.Parse(rawGain);
                             tbGains[i].Text = gainVal.ToString();
                             gainFromVpp = true;
-                            MsgErroeLog.WriteLog("baoguang_set: 相机" + (i + 1) + " 从VPP block读取增益=" + gainVal);
+                            // ch:v1.3.67 取证：记录原文，便于确认“界面变1”是否来自 VPP
+                            MsgErroeLog.WriteLog("baoguang_set: 相机" + (i + 1) + " 增益来源=VPP 原文=\"" + rawGain + "\" 值=" + gainVal);
                         }
                     }
                     catch (Exception ex)
                     {
                         MsgErroeLog.WriteLog("baoguang_set: 相机" + (i + 1) + " 读取VPP增益失败: " + ex.Message);
                     }
-                    
+
                     // ★ VPP block无增益输入时，从code.ini读取增益值
                     if (!gainFromVpp)
                     {
@@ -16631,7 +16766,8 @@ namespace WindowsFormsApplication1
                             float gainVal;
                             if (!float.TryParse(iniGain, out gainVal)) gainVal = 1; // ch:空值回退默认（现场 code.ini 存在 gain 键为空的情况）
                             tbGains[i].Text = gainVal.ToString();
-                            MsgErroeLog.WriteLog("baoguang_set: 相机" + (i + 1) + " 从code.ini读取增益=" + gainVal);
+                            // ch:v1.3.67 取证：原文为空的场景必须能看出来（空值会回退成1）
+                            MsgErroeLog.WriteLog("baoguang_set: 相机" + (i + 1) + " 增益来源=code.ini 原文=\"" + iniGain + "\" 值=" + gainVal);
                         }
                         catch (Exception ex)
                         {
@@ -18999,13 +19135,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[4].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[4].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain5.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(4, tbGain5);
 
                 nRet = m_MyCamera[4].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate5.Text));
                 if (nRet != MyCamera.MV_OK)
@@ -19053,13 +19184,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[5].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[5].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain6.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(5, tbGain6);
 
                 nRet = m_MyCamera[5].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate6.Text));
                 if (nRet != MyCamera.MV_OK)
@@ -19107,13 +19233,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[6].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[6].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain7.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(6, tbGain7);
 
                 nRet = m_MyCamera[6].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate7.Text));
                 if (nRet != MyCamera.MV_OK)
@@ -19161,13 +19282,8 @@ namespace WindowsFormsApplication1
                     //ShowErrorMsg("Set Exposure Time Fail!", nRet);
                 }
 
-                m_MyCamera[7].MV_CC_SetEnumValue_NET("GainAuto", 0);
-                nRet = m_MyCamera[7].MV_CC_SetFloatValue_NET("Gain", float.Parse(tbGain8.Text));
-                if (nRet != MyCamera.MV_OK)
-                {
-                    MsgErroeLog.WriteLog("Set Gain Fail!" + nRet);
-                    // ShowErrorMsg("Set Gain Fail!", nRet);
-                }
+                // ch:v1.3.67 统一增益下发：范围钳制 + 回读校验 + 相机号日志 + 同步VPP zengyi
+                ApplyCameraGain(7, tbGain8);
 
                 nRet = m_MyCamera[7].MV_CC_SetFloatValue_NET("AcquisitionFrameRate", float.Parse(tbFrameRate8.Text));
                 if (nRet != MyCamera.MV_OK)

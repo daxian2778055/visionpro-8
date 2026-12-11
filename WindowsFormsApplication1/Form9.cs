@@ -158,12 +158,16 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                CogSerializer.SaveObjectToFile(Inspect1, Application.StartupPath + "//模板//" + textBox2.Text + ".vpp");
+                // ch:v1.3.68 模板保存同样走原子写：序列化失败不得破坏原有模板
+                string templatePath = Application.StartupPath + "//模板//" + textBox2.Text + ".vpp";
+                AtomicFileSave.Write(templatePath, tmp => CogSerializer.SaveObjectToFile(Inspect1, tmp));
                 tishi = "保存模板成功";
             }
             catch (Exception ex)
             {
-                tishi = "保存模板失败:" + ex.Message;
+                tishi = (ex is AtomicFileSave.IntegrityLostException)
+                    ? "保存模板失败(需按 .bak 恢复):" + ex.Message
+                    : "保存模板失败:" + ex.Message;
             }
         }
         int bian = 0;

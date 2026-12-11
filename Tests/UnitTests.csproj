@@ -31,6 +31,8 @@
     <Compile Include="..\WindowsFormsApplication1\Core\StringTriggerRules.cs" Link="Core\StringTriggerRules.cs" />
     <!-- ch:v1.3.66 产品码队列：丢帧核销/超时/连续帧不消费，直链生产实现 -->
     <Compile Include="..\WindowsFormsApplication1\Core\FrameProductCodeQueue.cs" Link="Core\FrameProductCodeQueue.cs" />
+    <!-- ch:v1.3.68 方案保存原子写/滚动备份：纯文件逻辑，无 Cognex 依赖 -->
+    <Compile Include="..\WindowsFormsApplication1\AtomicFileSave.cs" Link="Core\AtomicFileSave.cs" />
     <!-- ch:监控画面槽位纯函数直链，钉住4相机=左上/右上/左下/右下及动态重排边界 -->
     <Compile Include="..\WindowsFormsApplication1\Core\MonitorGridLayout.cs" Link="Core\MonitorGridLayout.cs" />
     <!-- ch:相机数单控件状态推导直链，覆盖1..8连续使能 -->
