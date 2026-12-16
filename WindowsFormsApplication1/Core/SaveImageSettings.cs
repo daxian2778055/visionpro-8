@@ -21,6 +21,11 @@ namespace WindowsFormsApplication1
         public string Folder;
         public string Name;
         public int Slots;
+        // ch:v1.3.70 产品编号来源：0=跟随触发值（兼容旧行为：字符串触发用触发串，其余用 vpp triggerZifu）；
+        //   1=ModbusTCP / 2=ModbusRTU / 3=Fins，Channel 为对应通讯页的通道键。
+        //   触发拍照存图时取该通道最近一次成功读取的实时值作为产品编码（存图目录名）。
+        public int ProductCodeProtocol;
+        public string ProductCodeChannel;
 
         public CameraSaveSetting()
         {
@@ -28,6 +33,18 @@ namespace WindowsFormsApplication1
             Folder = "";
             Name = "";
             Slots = 1;
+            ProductCodeProtocol = CommChannelInfo.ProtocolFollowTrigger;
+            ProductCodeChannel = "";
+        }
+
+        /// <summary>ch:v1.3.70 是否配置了独立的通讯通道作为产品编号来源。</summary>
+        public bool HasProductCodeSource
+        {
+            get
+            {
+                return CommChannelInfo.IsValidProtocol(ProductCodeProtocol)
+                    && !string.IsNullOrEmpty((ProductCodeChannel ?? "").Trim());
+            }
         }
 
         public CameraSaveSetting Clone()
@@ -37,6 +54,8 @@ namespace WindowsFormsApplication1
             c.Folder = Folder ?? "";
             c.Name = Name ?? "";
             c.Slots = Slots;
+            c.ProductCodeProtocol = ProductCodeProtocol;
+            c.ProductCodeChannel = ProductCodeChannel ?? "";
             return c;
         }
     }
@@ -129,6 +148,22 @@ namespace WindowsFormsApplication1
                 c.Folder = Clean(read(prefix + "_dir", ""));
                 c.Name = Clean(read(prefix + "_name", ""));
                 c.Slots = ClampInt(Clean(read(prefix + "_slots", "1")), 1, SaveImageSettings.MaxSlots, 1);
+
+                // ch:v1.3.70 产品编号来源：旧配置文件没有这两个键 → 默认跟随触发值，保持原行为；
+                //   非法协议号/空通道按跟随触发值处理，不把 99 之类的手改值钳成某个协议造成误取通道
+                int codeProto;
+                if (!int.TryParse(Clean(read(prefix + "_code_proto", "0")),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out codeProto)
+                    || !CommChannelInfo.IsValidProtocol(codeProto))
+                    codeProto = CommChannelInfo.ProtocolFollowTrigger;
+                string codeChannel = Clean(read(prefix + "_code_ch", ""));
+                if (!CommChannelInfo.IsValidProtocol(codeProto) || codeChannel.Length == 0)
+                {
+                    codeProto = CommChannelInfo.ProtocolFollowTrigger;
+                    codeChannel = "";
+                }
+                c.ProductCodeProtocol = codeProto;
+                c.ProductCodeChannel = codeChannel;
             }
             return s;
         }
@@ -153,6 +188,10 @@ namespace WindowsFormsApplication1
                 write(prefix + "_dir", c.Folder ?? "");
                 write(prefix + "_name", c.Name ?? "");
                 write(prefix + "_slots", Math.Max(1, Math.Min(SaveImageSettings.MaxSlots, c.Slots)).ToString(CultureInfo.InvariantCulture));
+                write(prefix + "_code_proto", c.HasProductCodeSource
+                    ? c.ProductCodeProtocol.ToString(CultureInfo.InvariantCulture)
+                    : CommChannelInfo.ProtocolFollowTrigger.ToString(CultureInfo.InvariantCulture));
+                write(prefix + "_code_ch", c.HasProductCodeSource ? (c.ProductCodeChannel ?? "").Trim() : "");
             }
         }
 

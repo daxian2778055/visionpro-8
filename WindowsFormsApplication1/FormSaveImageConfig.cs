@@ -10,8 +10,9 @@ namespace WindowsFormsApplication1
     /// <summary>
     /// ch:存图设置窗口（菜单 查找 → 存图设置）。
     ///   只做"定制存图"这一条链路的配置：根目录、相机目录、日期文件夹格式、JPG/BMP、质量，
-    ///   以及每台相机的 存图目录 / 存图名称 / 每产品张数。
-    ///   触发地址仍由 FormModbus 的 c{n}_modbustcp 映射配置，本窗口不重复配置。
+    ///   以及每台相机的 存图目录 / 存图名称 / 产品编号来源 / 每产品张数。
+    ///   触发地址仍由 FormModbus 的 c{n}_modbustcp 映射配置，本窗口不重复配置；
+    ///   产品编号来源可枚举三个通讯页的全部通道键，默认“跟随触发值”保持旧行为。
     ///   全代码构建（无 Designer/resx），避免改动主界面资源。
     /// </summary>
     public sealed class FormSaveImageConfig : Form
@@ -35,10 +36,35 @@ namespace WindowsFormsApplication1
         private bool _loading;
 
         private SaveImageSettings _settings;
+        private readonly List<CommChannelInfo> _commChannels;
+        private readonly List<CodeSourceChoice> _codeChoices = new List<CodeSourceChoice>();
+
+        // ch:v1.3.70 “产品编号来源”下拉项：Protocol=0 为跟随触发值（默认），其余对应通讯页通道键
+        private sealed class CodeSourceChoice
+        {
+            public readonly int Protocol;
+            public readonly string Channel;
+            public readonly string Display;
+
+            public CodeSourceChoice(int protocol, string channel, string display)
+            {
+                Protocol = protocol;
+                Channel = channel ?? "";
+                Display = display ?? "";
+            }
+        }
 
         public FormSaveImageConfig(SaveImageSettings current)
+            : this(current, null)
+        {
+        }
+
+        public FormSaveImageConfig(SaveImageSettings current, IEnumerable<CommChannelInfo> commChannels)
         {
             _settings = (current ?? new SaveImageSettings()).Clone();
+            _commChannels = commChannels == null
+                ? new List<CommChannelInfo>()
+                : new List<CommChannelInfo>(commChannels);
 
             Text = "存图设置";
             StartPosition = FormStartPosition.CenterParent;
@@ -49,11 +75,90 @@ namespace WindowsFormsApplication1
             AutoScaleMode = AutoScaleMode.Font;
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
             BackColor = Color.FromArgb(246, 248, 251);
-            ClientSize = new Size(920, 680);
-            MinimumSize = new Size(860, 640);
+            ClientSize = new Size(980, 680);
+            MinimumSize = new Size(900, 640);
 
+            BuildCodeChoices();
             BuildUi();
             LoadToUi();
+        }
+
+        private void BuildCodeChoices()
+        {
+            _codeChoices.Clear();
+            string defaultDisplay = CommChannelInfo.FormatDisplay(CommChannelInfo.ProtocolFollowTrigger, "");
+            _codeChoices.Add(new CodeSourceChoice(CommChannelInfo.ProtocolFollowTrigger, "", defaultDisplay));
+
+            // ch:枚举通讯页当前全部通道键（带协议前缀），同协议同名只保留一项
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            if (_commChannels != null)
+            {
+                for (int i = 0; i < _commChannels.Count; i++)
+                {
+                    CommChannelInfo ch = _commChannels[i];
+                    if (ch == null || !CommChannelInfo.IsValidProtocol(ch.Protocol)) continue;
+                    string channel = (ch.ChannelName ?? "").Trim();
+                    if (channel.Length == 0) continue;
+                    string key = ch.Protocol.ToString(CultureInfo.InvariantCulture) + "|" + channel;
+                    if (!seen.Add(key)) continue;
+
+                    string display = CommChannelInfo.FormatDisplay(ch.Protocol, channel);
+                    if (FindChoiceByDisplay(display) != null)
+                        display = display + " #" + ch.Protocol.ToString(CultureInfo.InvariantCulture);
+                    _codeChoices.Add(new CodeSourceChoice(ch.Protocol, channel, display));
+                }
+            }
+
+            // ch:已保存但当前通讯页已不存在的来源键仍保留下拉项，避免打开窗口后配置被悄悄清掉
+            for (int i = 0; i < SaveImageSettings.CameraCount; i++)
+            {
+                CameraSaveSetting c = _settings.Cameras[i];
+                if (c == null || !c.HasProductCodeSource) continue;
+                if (FindChoice(c.ProductCodeProtocol, c.ProductCodeChannel) != null) continue;
+
+                string baseDisplay = CommChannelInfo.FormatDisplay(c.ProductCodeProtocol, c.ProductCodeChannel);
+                string display = baseDisplay + "（当前通讯页未定义）";
+                int suffix = 2;
+                while (FindChoiceByDisplay(display) != null && suffix < 100)
+                {
+                    display = baseDisplay + "（当前通讯页未定义 #"
+                        + suffix.ToString(CultureInfo.InvariantCulture) + "）";
+                    suffix++;
+                }
+                _codeChoices.Add(new CodeSourceChoice(c.ProductCodeProtocol, (c.ProductCodeChannel ?? "").Trim(), display));
+            }
+        }
+
+        private CodeSourceChoice FindChoice(int protocol, string channel)
+        {
+            string ch = (channel ?? "").Trim();
+            if (!CommChannelInfo.IsValidProtocol(protocol) || ch.Length == 0)
+                return _codeChoices.Count > 0 ? _codeChoices[0] : null;
+            for (int i = 0; i < _codeChoices.Count; i++)
+            {
+                CodeSourceChoice c = _codeChoices[i];
+                if (c.Protocol == protocol && string.Equals(c.Channel, ch, StringComparison.Ordinal))
+                    return c;
+            }
+            return null;
+        }
+
+        private CodeSourceChoice FindChoiceByDisplay(string display)
+        {
+            string d = display ?? "";
+            for (int i = 0; i < _codeChoices.Count; i++)
+            {
+                if (string.Equals(_codeChoices[i].Display, d, StringComparison.Ordinal))
+                    return _codeChoices[i];
+            }
+            return null;
+        }
+
+        private string ResolveChoiceDisplay(int protocol, string channel)
+        {
+            CodeSourceChoice choice = FindChoice(protocol, channel);
+            if (choice == null && _codeChoices.Count > 0) choice = _codeChoices[0];
+            return choice != null ? choice.Display : "";
         }
 
         /// <summary>ch:窗口点"保存"后的新配置；取消时调用方不要读取。</summary>
@@ -309,15 +414,15 @@ namespace WindowsFormsApplication1
 
             DataGridViewCheckBoxColumn colEnabled = new DataGridViewCheckBoxColumn();
             colEnabled.HeaderText = "启用";
-            colEnabled.FillWeight = 8;
-            colEnabled.MinimumWidth = 58;
+            colEnabled.FillWeight = 7;
+            colEnabled.MinimumWidth = 52;
             colEnabled.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             _grid.Columns.Add(colEnabled);
 
             DataGridViewTextBoxColumn colCam = new DataGridViewTextBoxColumn();
             colCam.HeaderText = "相机";
-            colCam.FillWeight = 8;
-            colCam.MinimumWidth = 72;
+            colCam.FillWeight = 7;
+            colCam.MinimumWidth = 64;
             colCam.ReadOnly = true;
             colCam.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             colCam.DefaultCellStyle.ForeColor = TextSub;
@@ -326,22 +431,35 @@ namespace WindowsFormsApplication1
             DataGridViewTextBoxColumn colDir = new DataGridViewTextBoxColumn();
             colDir.HeaderText = "存图目录";
             colDir.ToolTipText = "根目录下的第一层目录，可留空；多台相机填同一个名字 = 合并到同一文件夹";
-            colDir.FillWeight = 30;
-            colDir.MinimumWidth = 150;
+            colDir.FillWeight = 20;
+            colDir.MinimumWidth = 130;
             _grid.Columns.Add(colDir);
 
             DataGridViewTextBoxColumn colName = new DataGridViewTextBoxColumn();
             colName.HeaderText = "存图名称（不含扩展名）";
             colName.ToolTipText = "支持 {相机} {序号} {日期} {时间} {文件夹}；留空自动用 相机N";
-            colName.FillWeight = 42;
-            colName.MinimumWidth = 200;
+            colName.FillWeight = 30;
+            colName.MinimumWidth = 170;
             _grid.Columns.Add(colName);
+
+            // ch:v1.3.70 产品编号来源：枚举三个通讯页可配置的全部通道键，触发存图时取该通道实时值作为产品编码
+            DataGridViewComboBoxColumn colCodeSource = new DataGridViewComboBoxColumn();
+            colCodeSource.HeaderText = "产品编号来源";
+            colCodeSource.ToolTipText = "存图目录用的产品编码取哪个通讯通道的实时值；默认“跟随触发值”= 字符串触发用触发串、其余用 triggerZifu。"
+                + "通道未连接/读取失败/过期/为空时跳过本帧存图并记日志";
+            colCodeSource.FlatStyle = FlatStyle.Flat;
+            colCodeSource.FillWeight = 25;
+            colCodeSource.MinimumWidth = 150;
+            colCodeSource.DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton;
+            for (int i = 0; i < _codeChoices.Count; i++)
+                colCodeSource.Items.Add(_codeChoices[i].Display);
+            _grid.Columns.Add(colCodeSource);
 
             DataGridViewTextBoxColumn colSlots = new DataGridViewTextBoxColumn();
             colSlots.HeaderText = "每产品张数";
             colSlots.ToolTipText = "同一相机在同一产品文件夹里的循环槽位数：内壁/外壁填 3，顶部/底部填 1";
-            colSlots.FillWeight = 12;
-            colSlots.MinimumWidth = 112;
+            colSlots.FillWeight = 10;
+            colSlots.MinimumWidth = 96;
             colSlots.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             _grid.Columns.Add(colSlots);
 
@@ -352,6 +470,8 @@ namespace WindowsFormsApplication1
             };
             _grid.CellValueChanged += delegate { UpdatePreview(); };
             _grid.CurrentCellChanged += delegate { UpdatePreview(); };
+            // ch:v1.3.70 下拉值偶发不在 Items（如运行中通讯配置被改动）时不弹 DataGridView 默认错误框
+            _grid.DataError += delegate (object s, DataGridViewDataErrorEventArgs e) { e.ThrowException = false; };
         }
 
         private readonly Button _btnSave = new Button();
@@ -496,6 +616,7 @@ namespace WindowsFormsApplication1
                         "相机" + (i + 1).ToString(CultureInfo.InvariantCulture),
                         c.Folder ?? "",
                         name,
+                        ResolveChoiceDisplay(c.ProductCodeProtocol, c.ProductCodeChannel),
                         Math.Max(1, c.Slots).ToString(CultureInfo.InvariantCulture));
                 }
                 if (_grid.Rows.Count > 0)
@@ -578,8 +699,17 @@ namespace WindowsFormsApplication1
             c.Folder = Convert.ToString(row.Cells[2].Value, CultureInfo.InvariantCulture) ?? "";
             c.Name = Convert.ToString(row.Cells[3].Value, CultureInfo.InvariantCulture) ?? "";
 
+            string sourceDisplay = Convert.ToString(row.Cells[4].Value, CultureInfo.InvariantCulture) ?? "";
+            CodeSourceChoice sourceChoice = FindChoiceByDisplay(sourceDisplay);
+            if (sourceChoice == null && _codeChoices.Count > 0) sourceChoice = _codeChoices[0];
+            if (sourceChoice != null)
+            {
+                c.ProductCodeProtocol = sourceChoice.Protocol;
+                c.ProductCodeChannel = CommChannelInfo.IsValidProtocol(sourceChoice.Protocol) ? sourceChoice.Channel : "";
+            }
+
             int slots;
-            c.Slots = int.TryParse(Convert.ToString(row.Cells[4].Value, CultureInfo.InvariantCulture),
+            c.Slots = int.TryParse(Convert.ToString(row.Cells[5].Value, CultureInfo.InvariantCulture),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out slots)
                 ? Math.Max(1, Math.Min(SaveImageSettings.MaxSlots, slots))
                 : 1;
@@ -688,13 +818,13 @@ namespace WindowsFormsApplication1
                     CameraSaveSetting c = ReadRow(i);
 
                     int slots;
-                    string slotsText = Convert.ToString(_grid.Rows[i].Cells[4].Value, CultureInfo.InvariantCulture) ?? "";
+                    string slotsText = Convert.ToString(_grid.Rows[i].Cells[5].Value, CultureInfo.InvariantCulture) ?? "";
                     if (!int.TryParse(slotsText, NumberStyles.Integer, CultureInfo.InvariantCulture, out slots)
                         || slots < 1 || slots > SaveImageSettings.MaxSlots)
                     {
                         Warn("相机" + (i + 1).ToString(CultureInfo.InvariantCulture) + " 的每产品张数必须是 1-"
                             + SaveImageSettings.MaxSlots.ToString(CultureInfo.InvariantCulture) + " 的整数。", _grid);
-                        _grid.CurrentCell = _grid.Rows[i].Cells[4];
+                        _grid.CurrentCell = _grid.Rows[i].Cells[5];
                         return;
                     }
 

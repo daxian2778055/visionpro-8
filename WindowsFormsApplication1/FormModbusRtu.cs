@@ -45,6 +45,8 @@ namespace WindowsFormsApplication1
         // ch:v1.3.49 P2-10 fins_dic 跨线程保护：UI 线程 Clear/Add 与轮询/写回线程 foreach 并发会抛"集合已修改"，
         //   原实现整轮丢弃。约定：所有增删改入 finsDicLock；后台线程一律用锁内快照遍历。
         private readonly object finsDicLock = new object();
+        // ch:v1.3.70 每通道最近一次轮询结果（成功值+时间戳/失败标记），供存图“产品编号来源”触发时读取
+        private readonly CommChannelValueCache _channelValueCache = new CommChannelValueCache();
         public Dictionary<int, string[]> camera_dic = new Dictionary<int, string[]>();
         Dictionary<int, int[]> fins_name = new Dictionary<int, int[]>();
         Dictionary<int, int[]> fins_data = new Dictionary<int, int[]>();
@@ -1142,6 +1144,7 @@ namespace WindowsFormsApplication1
             dataGridView1.Visible = false;
             wdini.WriteString("modbusrtu", "geshu", "0");
             lock (finsDicLock) { fins_dic.Clear(); }
+            _channelValueCache.Clear(); // ch:v1.3.70 通道配置清空后旧缓存值立即失效
             // ch:清掉相机反馈映射，使检测结果输出彻底停止
             for (int i = 1; i <= 8; i++)
             {
@@ -2281,6 +2284,53 @@ namespace WindowsFormsApplication1
                 _schemePanel.SyncAllFromStore();
             }
         }
+        /// <summary>ch:v1.3.70 枚举本页当前配置的全部通道键（供存图设置“产品编号来源”下拉）。</summary>
+        public List<CommChannelInfo> GetChannelDefinitions()
+        {
+            List<CommChannelInfo> list = new List<CommChannelInfo>();
+            Dictionary<string, string[]> snapshot;
+            lock (finsDicLock) { snapshot = new Dictionary<string, string[]>(fins_dic); }
+            foreach (KeyValuePair<string, string[]> kv in snapshot)
+            {
+                string[] v = kv.Value;
+                if (v == null || v.Length < 5) continue;
+                string name = string.IsNullOrEmpty(kv.Key) ? (v[0] ?? "") : kv.Key;
+                if (name.Length == 0) continue;
+                list.Add(new CommChannelInfo(CommChannelInfo.ProtocolModbusRtu, name, v[3] ?? "", v[4] ?? ""));
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// ch:v1.3.70 取本页某通道最近一次成功轮询的值。
+        ///   通讯未连接/未启用轮询/通道不存在/最近一次读取失败/缓存过期 均返回 false（reason 带原因）。
+        /// </summary>
+        public bool TryGetLatestChannelValue(string channelName, out string value, out string reason)
+        {
+            value = null;
+            reason = "";
+            try
+            {
+                string name = (channelName ?? "").Trim();
+                if (name.Length == 0) { reason = "通道未配置"; return false; }
+                if (!chushihua || !fins_en || !fins_lunxunen || clearing)
+                {
+                    reason = "ModbusRTU 未连接或未启用轮询";
+                    return false;
+                }
+                bool exists;
+                lock (finsDicLock) { exists = fins_dic.ContainsKey(name); }
+                if (!exists) { reason = "通道在当前 ModbusRTU 配置中不存在"; return false; }
+                return _channelValueCache.TryGetLatest(name, Environment.TickCount,
+                    CommChannelValueCache.DefaultMaxAgeMs, out value, out reason);
+            }
+            catch (Exception ex)
+            {
+                reason = "读取通道缓存异常:" + ex.Message;
+                return false;
+            }
+        }
+
         // ch:R43 P2-12 原实现每个寄存器 new Regex（20ms 轮询 × 数十通道），改 IndexOf 截取，语义不变、零正则编译
         public string GetMiddleValue(string str, string sta, string end)
         {
@@ -2358,6 +2408,9 @@ namespace WindowsFormsApplication1
                                 lock (finsDicLock) { finsSnapshot = new Dictionary<string, string[]>(fins_dic); }
                                 if (finsSnapshot.Count > 0)
                                 {
+                                    // ch:v1.3.70 两阶段：先读完本轮全部通道（同时刷新通道最新值缓存），再按原顺序派发触发。
+                                    //   保证触发处理时，存图设置中配置的“产品编号来源”通道本轮值一定已经刷新。
+                                    List<KeyValuePair<string[], string>> triggeredChannels = new List<KeyValuePair<string[], string>>();
                                     foreach (var par in finsSnapshot)
                                     {
                                         shuju_temp = "";
@@ -2417,59 +2470,72 @@ namespace WindowsFormsApplication1
                                                 shuju_temp += GetMiddleValue(fins_temp, " ", "\r");
                                             }
                                         }
-                                        if (commFailed) TryAutoReconnectRtu(); // ch:检测到读取失败则触发（方法内部节流）断线自动重连
-                                        if (!commFailed && par.Value[3] == "触发") // ch:R43 P0-3 读失败通道不得触发采图/方案切换
+                                        if (commFailed)
                                         {
-                                            // ch:v1.3.60 字符串触发通道：值变化即触发（0x0000 也算），清零由 ClearStringTrigger 负责登记已处理值
-                                            bool strTrig = WindowsFormsApplication1.StringTriggerRules.IsStringTriggerChannel(par.Value[4], par.Value[3]);
-                                            foreach (var pap in camera_dic)
+                                            TryAutoReconnectRtu(); // ch:检测到读取失败则触发（方法内部节流）断线自动重连
+                                            _channelValueCache.MarkFailed(par.Key, Environment.TickCount);
+                                        }
+                                        else
+                                        {
+                                            _channelValueCache.UpdateSuccess(par.Key, shuju_temp, Environment.TickCount);
+                                            if (par.Value[3] == "触发") // ch:R43 P0-3 读失败通道不得触发采图/方案切换
+                                                triggeredChannels.Add(new KeyValuePair<string[], string>(par.Value, shuju_temp));
+                                        }
+                                    }
+
+                                    // ch:v1.3.70 第二阶段：所有通道都读完后统一派发触发事件（顺序与原单阶段遍历一致）
+                                    foreach (KeyValuePair<string[], string> trig in triggeredChannels)
+                                    {
+                                        string[] parValue = trig.Key;
+                                        shuju_temp = trig.Value;
+                                        // ch:v1.3.60 字符串触发通道：值变化即触发（0x0000 也算），清零由 ClearStringTrigger 负责登记已处理值
+                                        bool strTrig = WindowsFormsApplication1.StringTriggerRules.IsStringTriggerChannel(parValue[4], parValue[3]);
+                                        foreach (var pap in camera_dic)
+                                        {
+                                            if (pap.Value[0] == parValue[0])
                                             {
-                                                if (pap.Value[0] == par.Value[0])
+                                                if (pap.Key == 10 && qiehuanzhong == 0)
                                                 {
-                                                    if (pap.Key == 10 && qiehuanzhong == 0)
-                                                    {
 
-                                                        if (qiehuan(shuju_temp.Replace("\0", "")) == 1)
+                                                    if (qiehuan(shuju_temp.Replace("\0", "")) == 1)
+                                                    {
+                                                        if (File.Exists(lujing.Replace("\0", "")))
                                                         {
-                                                            if (File.Exists(lujing.Replace("\0", "")))
-                                                            {
-                                                                qiehuanzhong = 1;
-                                                                SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString(), "0");
-                                                                getData(this, E);
-                                                            }
-                                                            else
-                                                            {
-                                                                MsgErroeLog.WriteLog("方案路径:" + lujing + ":不存在!");
-                                                            }
+                                                            qiehuanzhong = 1;
+                                                            SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString(), "0");
+                                                            getData(this, E);
+                                                        }
+                                                        else
+                                                        {
+                                                            MsgErroeLog.WriteLog("方案路径:" + lujing + ":不存在!");
                                                         }
                                                     }
-                                                    else if (pap.Key != 10)
+                                                }
+                                                else if (pap.Key != 10)
+                                                {
+                                                    if (camera_dic[pap.Key][2] == "true")
                                                     {
-                                                        if (camera_dic[pap.Key][2] == "true")
+                                                        if (shuju_temp != camera_dic[pap.Key][1])
                                                         {
-                                                            if (shuju_temp != camera_dic[pap.Key][1])
+                                                            string zuhe;
+                                                            if (!fins_zuhe.TryGetValue(camera_dic[pap.Key][0], out zuhe))
                                                             {
-                                                                string zuhe;
-                                                                if (!fins_zuhe.TryGetValue(camera_dic[pap.Key][0], out zuhe))
-                                                                {
-                                                                    // ch:R43 P0-2 运行期改触发通道后新键不在装载期映射里：跳过本次触发
-                                                                    MsgErroeLog.WriteLog("modbusrtu 触发通道未登记组合映射 cam=" + pap.Key + " ch=" + camera_dic[pap.Key][0] + "，本次触发跳过");
-                                                                    camera_dic[pap.Key][1] = shuju_temp; // 标记已处理，避免同一坏配置每轮重复记日志
-                                                                    continue;
-                                                                }
-                                                                SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString(), zuhe, strTrig);
-                                                                getData(this, E);
-                                                                // ch:v1.3.60 字符串触发的“已处理值”由 ClearStringTrigger 写成清零串，不能被原值覆盖
-                                                                if (!strTrig) camera_dic[pap.Key][1] = shuju_temp; // ch:P2-⑥ 记录已处理触发值，防止 PLC 触发字保持期间重复触发采图
+                                                                // ch:R43 P0-2 运行期改触发通道后新键不在装载期映射里：跳过本次触发
+                                                                MsgErroeLog.WriteLog("modbusrtu 触发通道未登记组合映射 cam=" + pap.Key + " ch=" + camera_dic[pap.Key][0] + "，本次触发跳过");
+                                                                camera_dic[pap.Key][1] = shuju_temp; // 标记已处理，避免同一坏配置每轮重复记日志
+                                                                continue;
                                                             }
+                                                            SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString(), zuhe, strTrig);
+                                                            getData(this, E);
+                                                            // ch:v1.3.60 字符串触发的“已处理值”由 ClearStringTrigger 写成清零串，不能被原值覆盖
+                                                            if (!strTrig) camera_dic[pap.Key][1] = shuju_temp; // ch:P2-⑥ 记录已处理触发值，防止 PLC 触发字保持期间重复触发采图
                                                         }
-
                                                     }
+
                                                 }
                                             }
                                         }
                                     }
-
                                 }
                                 if (fins_temp.Contains(":"))
                                 {

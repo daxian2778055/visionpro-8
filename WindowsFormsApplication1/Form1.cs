@@ -4500,7 +4500,35 @@ namespace WindowsFormsApplication1
                                 _acceptedFrameProductCode[frameCamIndex - 1] = null;
                             }
                             if (!hasQueuedProductCode)
-                                frameProductCode = ReadTriggerZifuSafe(myjob);
+                            {
+                                // ch:v1.3.70 非字符串触发帧：配置了“产品编号来源”时取指定通讯通道实时值；
+                                //   读取失败/为空则置空跳过本帧定制存图并记日志，绝不回退触发输入或旧值。
+                                bool sourceConfigured = false;
+                                string resolvedCode = "";
+                                string sourceText = "";
+                                string failReason = "";
+                                bool mayCustomSave = myjob.trrigerEn || myjob.triggerMode == "通讯触发";
+                                bool resolved = frameCamIndex >= 1 && frameCamIndex <= 8 && mayCustomSave
+                                    && TryResolveConfiguredProductCode(frameCamIndex - 1, out sourceConfigured,
+                                        out resolvedCode, out sourceText, out failReason);
+                                if (sourceConfigured)
+                                {
+                                    if (resolved)
+                                    {
+                                        frameProductCode = resolvedCode;
+                                    }
+                                    else
+                                    {
+                                        frameProductCode = "";
+                                        LogCustomSave("产品编号来源读取失败，跳过本帧存图 cam=" + frameCamIndex + " 来源=" + sourceText
+                                            + " 原因=" + failReason, frameCamIndex - 1);
+                                    }
+                                }
+                                else
+                                {
+                                    frameProductCode = ReadTriggerZifuSafe(myjob);
+                                }
+                            }
 
                             try
                             {
@@ -17534,7 +17562,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                using (FormSaveImageConfig frm = new FormSaveImageConfig(_saveImgCfg))
+                using (FormSaveImageConfig frm = new FormSaveImageConfig(_saveImgCfg, GetAvailableCommChannels()))
                 {
                     if (frm.ShowDialog(this) != DialogResult.OK) return;
                     SaveImageSettingsStore.SaveWithRollback(frm.Settings,
@@ -17630,6 +17658,91 @@ namespace WindowsFormsApplication1
             }
         }
 
+        /// <summary>ch:v1.3.70 枚举三个通讯配置窗当前定义的全部通道键（存图设置“产品编号来源”下拉用）。</summary>
+        private List<CommChannelInfo> GetAvailableCommChannels()
+        {
+            List<CommChannelInfo> all = new List<CommChannelInfo>();
+            try { if (modbustcp != null) all.AddRange(modbustcp.GetChannelDefinitions()); }
+            catch (Exception ex) { MsgErroeLog.WriteLog("枚举 ModbusTCP 通道失败:" + ex.Message); }
+            try { if (modbusrtu != null) all.AddRange(modbusrtu.GetChannelDefinitions()); }
+            catch (Exception ex) { MsgErroeLog.WriteLog("枚举 ModbusRTU 通道失败:" + ex.Message); }
+            try { if (omron != null) all.AddRange(omron.GetChannelDefinitions()); }
+            catch (Exception ex) { MsgErroeLog.WriteLog("枚举 Fins 通道失败:" + ex.Message); }
+            return all;
+        }
+
+        /// <summary>
+        /// ch:v1.3.70 解析相机配置的“产品编号来源”通道实时值。
+        ///   返回值语义：
+        ///     sourceConfigured=false → 未配置独立来源（或定制存图/该相机未启用），调用方沿用原触发字符串/triggerZifu 逻辑；
+        ///     sourceConfigured=true 且返回 true → code 为规范化后的产品编码；
+        ///     sourceConfigured=true 且返回 false → 通讯未连接/未轮询/通道不存在/读取失败/过期/为空，
+        ///       failReason 为原因，调用方必须跳过本帧定制存图并记日志（绝不回退触发输入或旧值）。
+        /// </summary>
+        private bool TryResolveConfiguredProductCode(int camIndex, out bool sourceConfigured, out string code,
+            out string sourceText, out string failReason)
+        {
+            sourceConfigured = false;
+            code = "";
+            sourceText = "";
+            failReason = "";
+            try
+            {
+                SaveImageSettings cfg = _saveImgCfg;
+                if (cfg == null || !cfg.Enabled || cfg.Cameras == null
+                    || camIndex < 0 || camIndex >= SaveImageSettings.CameraCount)
+                    return false;
+                CameraSaveSetting cam = cfg.Cameras[camIndex];
+                if (cam == null || !cam.Enabled || !cam.HasProductCodeSource)
+                    return false;
+
+                sourceConfigured = true;
+                sourceText = CommChannelInfo.FormatDisplay(cam.ProductCodeProtocol, cam.ProductCodeChannel);
+                string raw = null;
+                string why = "";
+                bool got = false;
+                switch (cam.ProductCodeProtocol)
+                {
+                    case CommChannelInfo.ProtocolModbusTcp:
+                        if (modbustcp == null) why = "ModbusTCP 通讯窗口未初始化";
+                        else got = modbustcp.TryGetLatestChannelValue(cam.ProductCodeChannel, out raw, out why);
+                        break;
+                    case CommChannelInfo.ProtocolModbusRtu:
+                        if (modbusrtu == null) why = "ModbusRTU 通讯窗口未初始化";
+                        else got = modbusrtu.TryGetLatestChannelValue(cam.ProductCodeChannel, out raw, out why);
+                        break;
+                    case CommChannelInfo.ProtocolFins:
+                        if (omron == null) why = "Fins 通讯窗口未初始化";
+                        else got = omron.TryGetLatestChannelValue(cam.ProductCodeChannel, out raw, out why);
+                        break;
+                    default:
+                        sourceConfigured = false;
+                        return false;
+                }
+                if (!got)
+                {
+                    failReason = string.IsNullOrEmpty(why) ? "通道读取失败" : why;
+                    return false;
+                }
+                string normalized = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(raw);
+                if (normalized.Length == 0)
+                {
+                    failReason = "通道值为空";
+                    return false;
+                }
+                code = normalized;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (sourceConfigured)
+                    failReason = "解析异常:" + ex.Message;
+                else
+                    sourceConfigured = false;
+                return false;
+            }
+        }
+
         /// <summary>
         /// ch:v1.3.60 字符串触发统一入口：值变化即触发（PLC 写 0x0000 也算一次触发），
         ///   收到的串存为产品编码（存图文件夹名），随后把触发寄存器清零形成闭环。
@@ -17645,8 +17758,35 @@ namespace WindowsFormsApplication1
                 Myjob job = GetJobByCam(cam);
                 if (job == null) return;
 
-                // ch:先把收到的产品编码存好，再清触发寄存器（清零后值变化不会再触发第二次）
-                string code = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(selection);
+                // ch:v1.3.70 配置了“产品编号来源”时，产品编码取指定通讯通道实时值，与触发输入解耦；
+                //   来源读取失败/为空时入队空编码，让本帧消费空编码跳过定制存图并限频记日志。
+                string code;
+                bool sourceConfigured = false;
+                string resolvedCode = "";
+                string sourceText = "";
+                string failReason = "";
+                bool resolved = false;
+                if (job.trrigerEn || job.triggerMode == "通讯触发")
+                    resolved = TryResolveConfiguredProductCode(cam - 1, out sourceConfigured, out resolvedCode,
+                        out sourceText, out failReason);
+                if (sourceConfigured)
+                {
+                    if (resolved)
+                    {
+                        code = resolvedCode;
+                    }
+                    else
+                    {
+                        code = "";
+                        LogCustomSave("产品编号来源读取失败，跳过本帧存图 cam=" + cam + " 来源=" + sourceText
+                            + " 原因=" + failReason, cam - 1);
+                    }
+                }
+                else
+                {
+                    // ch:先把收到的产品编码存好，再清触发寄存器（清零后值变化不会再触发第二次）
+                    code = WindowsFormsApplication1.StringTriggerRules.NormalizeProductCode(selection);
+                }
                 job.triggerProductCode = code; // 兼容旧观测字段；存图不再读它（以帧队列快照为准）
                 EnqueueFrameProductCode(cam - 1, code);
                 job.jieshouZifu = selection;
