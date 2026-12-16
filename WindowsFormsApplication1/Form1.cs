@@ -5761,23 +5761,14 @@ namespace WindowsFormsApplication1
                                         }
                                         catch (Exception ex)
                                         {
-                                            myjob1.ng1 = 0;
-                                            myjob2.ng1 = 0;
-                                            myjob3.ng1 = 0;
-                                            myjob4.ng1 = 0;
-                                            myjob1.ok1 = 0;
-                                            myjob2.ok1 = 0;
-                                            myjob3.ok1 = 0;
-                                            myjob4.ok1 = 0;
-                                            myjob5.ng1 = 0;
-                                            myjob6.ng1 = 0;
-                                            myjob7.ng1 = 0;
-                                            myjob8.ng1 = 0;
-                                            myjob5.ok1 = 0;
-                                            myjob6.ok1 = 0;
-                                            myjob7.ok1 = 0;
-                                            myjob8.ok1 = 0;
-                                            MsgErroeLog.WriteLog(ex.Message + "相机" + myjob.path_number + "存图");
+                                            // ch:v1.3.69 P1-2 只复位当前帧对应相机的存图门闩；
+                                            //   原实现把 8 路 ok1/ng1 全部清0，会打破其他相机在途存图互斥导致并发重写同一文件。
+                                            if (myjob != null)
+                                            {
+                                                myjob.ng1 = 0;
+                                                myjob.ok1 = 0;
+                                            }
+                                            MsgErroeLog.WriteLog(ex.Message + "相机" + (myjob != null ? myjob.path_number : "?") + "存图");
                                         };
                                     }
                                     }
@@ -10550,13 +10541,13 @@ namespace WindowsFormsApplication1
         private void 配置工具ToolStripMenuItem_Click(object sender, EventArgs e)
         {
 
-            OpenToolBlockEditor(myjob1.block);
+            OpenToolBlockEditor(myjob1.block, 1);
         }
 
         private void 配置相机2ToolStripMenuItem_Click(object sender, EventArgs e)
         {
 
-            OpenToolBlockEditor(myjob2.block);
+            OpenToolBlockEditor(myjob2.block, 2);
 
         }
 
@@ -12735,7 +12726,9 @@ namespace WindowsFormsApplication1
                     DiscardPendingDisplaySources();
                 // ch:v1.3.66 P1-2 后台显示转换也使用 ICogImage，必须纳入同一排空门槛
                 bool displayBusy = System.Threading.Volatile.Read(ref _displayPrepBusy) != 0;
-                if (!running && !busy && !tailBusy && !displayBusy)
+                // ch:v1.3.69 模板取证后台任务也会读取 VisionPro 工具块，方案切换/退出前必须排空
+                bool diagBusy = System.Threading.Volatile.Read(ref _templateDiagBusy) > 0;
+                if (!running && !busy && !tailBusy && !displayBusy && !diagBusy)
                     return true;
                 Thread.Sleep(10);
             }
@@ -13147,6 +13140,7 @@ namespace WindowsFormsApplication1
         // ch:v1.3.66 P1-2 后台显示线程是否正在使用 ICogImage（ToBitmap/GDI+）。
         //   关闭排空必须等待它归零，否则 manager1.Shutdown() 可能与 VisionPro 图像转换并发。
         private int _displayPrepBusy;
+        private int _templateDiagBusy;
 
         // ch:v1.3.65 P1 显示预处理线程：每次只处理各相机「最新一帧」，处理期间来的新帧直接覆盖（不排队），
         //   因此慢 PC/大图下内存不增长、延迟不累积；窗口最小化时跳过转换，恢复可见后自动继续。
@@ -15202,7 +15196,7 @@ namespace WindowsFormsApplication1
 
         private void 配置相机2ToolStripMenuItem_Click_1(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob2.block);
+            OpenToolBlockEditor(myjob2.block, 2);
         }
 
         private void listBox3_MouseDown_1(object sender, MouseEventArgs e)
@@ -15781,12 +15775,12 @@ namespace WindowsFormsApplication1
 
         private void 配置相机3ToolStripMenuItem_Click_1(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob3.block);
+            OpenToolBlockEditor(myjob3.block, 3);
         }
 
         private void 配置相机4ToolStripMenuItem_Click_1(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob4.block);
+            OpenToolBlockEditor(myjob4.block, 4);
         }
 
         private void listBox7_MouseDown_1(object sender, MouseEventArgs e)
@@ -23196,14 +23190,42 @@ namespace WindowsFormsApplication1
         // ch:此处统一管理编辑窗生命周期：关闭后从列表移除并 Dispose，防止反复打开累积引用/句柄
         private void OpenToolBlockEditor(CogToolBlock block)
         {
+            OpenToolBlockEditor(block, 0);
+        }
+
+        // ch:v1.3.69 总工具块入口增加只读取证：相机号用于区分 c41/c51 的相邻相机复用分支；
+        //   不拦截加载、不改任何模板/ROI 行为。再次出现“模板图或 ROI 错位”时，可对比打开前/关闭后指纹。
+        private void OpenToolBlockEditor(CogToolBlock block, int cameraNo)
+        {
             Form6 f6 = null;
             try
             {
-                f6 = new Form6(block);
+                int switchFlag = Volatile.Read(ref qiehuanzhong);
+                bool yunxingSnap = yunxing;
+                string pathSnap = path_1 ?? "";
+                Myjob diagJob = cameraNo > 0 ? GetJobByCam(cameraNo) : null;
+
+                // ch:v1.3.69 上线前审核修复：诊断全部后台异步，不在 UI 线程等 blockLock/遍历工具/哈希训练图
+                ScheduleTemplateDiagnostics(cameraNo, block, "打开前", true, true,
+                    switchFlag, yunxingSnap, pathSnap, false);
+
+                f6 = new Form6(block, cameraNo, diagJob == null ? null : diagJob.blockLock);
                 frm6.Add(f6);
                 // ch:窗口关闭后从列表移除并 Dispose，防止反复打开累积引用/句柄
                 f6.FormClosed += (s2, e2) =>
                 {
+                    try
+                    {
+                        Myjob closeJob = cameraNo > 0 ? GetJobByCam(cameraNo) : null;
+                        bool replaced = closeJob != null && !ReferenceEquals(block, closeJob.block);
+                        // ch:v1.3.69 关闭后只做轻量复查：不重哈希训练图、不写基线、不刷新内存快照
+                        ScheduleTemplateDiagnostics(cameraNo, block, "关闭后", false, false,
+                            Volatile.Read(ref qiehuanzhong), false, null, replaced);
+                    }
+                    catch (Exception exDiag)
+                    {
+                        MsgErroeLog.WriteLog("【模板取证】关闭快照异常 camera=" + cameraNo + ":" + exDiag.Message);
+                    }
                     frm6.Remove(f6);
                     try { f6.Dispose(); } catch (Exception ex) { new ErrorLog().WriteLog(ex.ToString()); }
                 };
@@ -23220,30 +23242,209 @@ namespace WindowsFormsApplication1
                 throw;
             }
         }
+
+        /// <summary>
+        /// ch:v1.3.69 模板取证后台调度：所有异常在后台吞掉并写日志，绝不阻断 Form6 打开/关闭或 UI。
+        /// 锁内只采集结构（最多等 300ms），训练图哈希在锁外执行；方案已切换/块已替换时跳过。
+        /// </summary>
+        private void ScheduleTemplateDiagnostics(int cameraNo, CogToolBlock block, string stage,
+            bool hashImages, bool updateBaseline, int switchFlag, bool yunxingSnap, string pathSnap, bool replaced)
+        {
+            try
+            {
+                if (block == null) return;
+                System.Threading.Interlocked.Increment(ref _templateDiagBusy);
+                try
+                {
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (closing) return;
+                            if (stage == "打开前")
+                            {
+                                MsgErroeLog.WriteLog("【模板取证】打开方案窗口 camera=" + (cameraNo > 0 ? cameraNo.ToString() : "未知")
+                                    + " qiehuanzhong=" + switchFlag + " yunxing=" + yunxingSnap
+                                    + " path_1=\"" + (pathSnap ?? "") + "\" " + DescribeConfiguredExternalFile(cameraNo));
+                            }
+                            else
+                            {
+                                MsgErroeLog.WriteLog("【模板取证】关闭方案窗口 camera=" + cameraNo
+                                    + " blockReplacedDuringOpen=" + replaced
+                                    + " qiehuanzhong=" + Volatile.Read(ref qiehuanzhong));
+                            }
+
+                            if (replaced)
+                            {
+                                MsgErroeLog.WriteLog("【模板取证】" + stage + " camera=" + cameraNo + " 跳过：窗口期间工具块已被替换");
+                                return;
+                            }
+
+                            Myjob job = cameraNo > 0 ? GetJobByCam(cameraNo) : null;
+                            if (job != null && !ReferenceEquals(block, job.block))
+                            {
+                                MsgErroeLog.WriteLog("【模板取证】" + stage + " camera=" + cameraNo + " 跳过：当前工具块已变化");
+                                return;
+                            }
+
+                            // ch:块来源只做一次短暂锁内遍历，避免在遍历期间检测正在 Run
+                            if (job != null)
+                            {
+                                bool sourceLockTaken = false;
+                                try
+                                {
+                                    System.Threading.Monitor.TryEnter(job.blockLock, 300, ref sourceLockTaken);
+                                    if (sourceLockTaken && ReferenceEquals(block, job.block))
+                                        MsgErroeLog.WriteLog("【模板取证】块来源 camera=" + cameraNo
+                                            + " source=" + DescribeToolBlockSource(cameraNo, block));
+                                    else if (!sourceLockTaken)
+                                        MsgErroeLog.WriteLog("【模板取证】块来源 camera=" + cameraNo + " 跳过：等待 blockLock 超时");
+                                }
+                                finally
+                                {
+                                    if (sourceLockTaken) System.Threading.Monitor.Exit(job.blockLock);
+                                }
+                                if (!ReferenceEquals(block, job.block))
+                                {
+                                    MsgErroeLog.WriteLog("【模板取证】" + stage + " camera=" + cameraNo + " 跳过：取源期间工具块已变化");
+                                    return;
+                                }
+                            }
+                            else if (cameraNo > 0)
+                            {
+                                MsgErroeLog.WriteLog("【模板取证】块来源 camera=" + cameraNo + " source=job=null");
+                            }
+
+                            object gate = job != null ? job.blockLock : null;
+                            MsgErroeLog.WriteLog("【模板取证】" + stage + " camera=" + cameraNo + "\r\n"
+                                + TemplateDiagnostics.CompareAndSaveBaseline(cameraNo, block, stage,
+                                    hashImages, updateBaseline, gate));
+                        }
+                        catch (Exception ex)
+                        {
+                            MsgErroeLog.WriteLog("【模板取证】" + stage + " 异常 camera=" + cameraNo
+                                + ":" + ex.GetType().Name + ":" + ex.Message);
+                        }
+                        finally
+                        {
+                            System.Threading.Interlocked.Decrement(ref _templateDiagBusy);
+                        }
+                    });
+                }
+                catch (Exception exSchedule)
+                {
+                    System.Threading.Interlocked.Decrement(ref _templateDiagBusy);
+                    MsgErroeLog.WriteLog("【模板取证】调度失败 camera=" + cameraNo + ":" + exSchedule.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("【模板取证】调度失败 camera=" + cameraNo + ":" + ex.Message);
+            }
+        }
+
+        /// <summary>ch:v1.3.69 读取 code.ini 的 fen 配置及对应外部 vpp 文件事实，不改变配置。</summary>
+        private string DescribeConfiguredExternalFile(int cameraNo)
+        {
+            if (cameraNo < 1 || cameraNo > 8)
+                return "";
+            try
+            {
+                string section = "camera" + cameraNo;
+                string fen = canshuIni.ReadString(section, "fen", "").Replace("\0", "");
+                if (string.IsNullOrEmpty(fen) || !fen.Contains("vpp"))
+                    return "fen=\"" + fen + "\"(使用主方案内置块)";
+                string full = System.IO.Path.Combine(wenjianjia ?? "", cameraNo.ToString(), fen);
+                if (!System.IO.File.Exists(full))
+                    return "fen=\"" + fen + "\" 外部文件不存在 path=\"" + full + "\"";
+                System.IO.FileInfo fi = new System.IO.FileInfo(full);
+                return "fen=\"" + fen + "\" 外部文件=\"" + full + "\" 修改时间="
+                    + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss.fff") + " 大小=" + fi.Length;
+            }
+            catch (Exception ex)
+            {
+                return "fen读取异常=" + ex.GetType().Name + ":" + ex.Message;
+            }
+        }
+
+        /// <summary>
+        /// ch:v1.3.69 判断当前 block 是否能在主方案 job.VisionTool 中找到同一引用；
+        /// 找不到通常表示它来自外部“分流程”vpp。只读遍历，不修改任何对象。
+        /// </summary>
+        private string DescribeToolBlockSource(int cameraNo, CogToolBlock target)
+        {
+            try
+            {
+                Myjob job = GetJobByCam(cameraNo);
+                if (job == null)
+                    return "job=null";
+                if (target == null)
+                    return "block=null";
+                if (job.job == null)
+                    return "job.VisionTool不可用(job=null)";
+
+                object vision = job.job.VisionTool;
+                if (vision == null)
+                    return "VisionTool=null";
+
+                if (ReferenceEquals(vision, target))
+                    return "主方案VisionTool本身";
+
+                CogToolGroup group = vision as CogToolGroup;
+                if (group != null && ContainsToolReference(group.Tools, target, 0))
+                    return "主方案内置工具块 job.VisionTool";
+
+                return "主方案中未找到同一引用，可能为外部相机分流程vpp";
+            }
+            catch (Exception ex)
+            {
+                return "来源读取异常:" + ex.GetType().Name + ":" + ex.Message;
+            }
+        }
+
+        private static bool ContainsToolReference(System.Collections.IEnumerable tools, CogToolBlock target, int depth)
+        {
+            if (tools == null || depth > 6)
+                return false;
+            int count = 0;
+            foreach (object item in tools)
+            {
+                if (++count > 300) return false;
+                if (ReferenceEquals(item, target))
+                    return true;
+                CogToolBlock child = item as CogToolBlock;
+                if (child != null && ContainsToolReference(child.Tools, target, depth + 1))
+                    return true;
+                CogToolGroup group = item as CogToolGroup;
+                if (group != null && ContainsToolReference(group.Tools, target, depth + 1))
+                    return true;
+            }
+            return false;
+        }
         private void c11_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob1.block);
+            OpenToolBlockEditor(myjob1.block, 1);
         }
 
         private void c21_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob2.block);
+            OpenToolBlockEditor(myjob2.block, 2);
         }
 
         private void c31_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob3.block);
+            OpenToolBlockEditor(myjob3.block, 3);
         }
 
         private void c41_Click(object sender, EventArgs e)
         {
             if (tableLayoutPanel5.Visible == false)
             {
-                OpenToolBlockEditor(myjob3.block);
+                OpenToolBlockEditor(myjob3.block, 3);
             }
             else
             {
-                OpenToolBlockEditor(myjob4.block);
+                OpenToolBlockEditor(myjob4.block, 4);
             }
         }
 
@@ -23251,27 +23452,27 @@ namespace WindowsFormsApplication1
         {
             if (tableLayoutPanel5.Visible == false)
             {
-                OpenToolBlockEditor(myjob4.block);
+                OpenToolBlockEditor(myjob4.block, 4);
             }
             else
             {
-                OpenToolBlockEditor(myjob5.block);
+                OpenToolBlockEditor(myjob5.block, 5);
             }
         }
 
         private void c61_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob6.block);
+            OpenToolBlockEditor(myjob6.block, 6);
         }
 
         private void c71_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob7.block);
+            OpenToolBlockEditor(myjob7.block, 7);
         }
 
         private void c81_Click(object sender, EventArgs e)
         {
-            OpenToolBlockEditor(myjob8.block);
+            OpenToolBlockEditor(myjob8.block, 8);
         }
 
         private void button76_Click(object sender, EventArgs e)

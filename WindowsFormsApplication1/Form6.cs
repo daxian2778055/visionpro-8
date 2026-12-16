@@ -1,4 +1,5 @@
 ﻿using Cognex.VisionPro.ToolBlock;
+using Cognex.VisionPro.PMAlign;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -15,9 +16,23 @@ namespace WindowsFormsApplication1
     {
         ErrorLog MsgErroeLog = new ErrorLog(); // ch:R10-8 与 Form8 对齐，异常不再裸奔
         CogToolBlock block1;
+        private readonly int _cameraNo;
+        private readonly object _blockGate;
+        private object _lastSelectedPmTool;
+        private string _lastSelectedFingerprint;
+        private int _selectionScanTicks;
+        private bool _selectionScanRunning;
+        private int _lastScanErrorLogMs;
         public Form6(CogToolBlock block_11)
+            : this(block_11, 0, null)
+        {
+        }
+
+        public Form6(CogToolBlock block_11, int cameraNo, object blockGate)
         {
             block1 = block_11;
+            _cameraNo = cameraNo;
+            _blockGate = blockGate;
             InitializeComponent();
             cogToolBlockEdit1.Subject = block1;
             //绑定ToolBlock事件
@@ -73,6 +88,107 @@ namespace WindowsFormsApplication1
             {
                 front = false;
             }
+
+            // ch:v1.3.69 原生 CogToolBlockEditV2 不暴露树节点选中事件；低频扫描内部编辑页，
+            //   仅在 PMAlign/多模板 Subject 变化时记录“客户当前打开的是哪个工具”，避免全量日志无法定位。
+            if (!_selectionScanRunning)
+            {
+                _selectionScanRunning = true;
+                _selectionScanTicks++;
+                try { ScanSelectedPmTool(this, _selectionScanTicks % 10 == 0); }
+                catch (Exception ex)
+                {
+                    // ch:v1.3.69 扫描异常限频，避免每200ms刷日志
+                    int now = Environment.TickCount;
+                    if (unchecked(now - _lastScanErrorLogMs) >= 5000)
+                    {
+                        _lastScanErrorLogMs = now;
+                        MsgErroeLog.WriteLog("【模板取证】选中工具扫描异常:" + ex.Message);
+                    }
+                }
+                finally { _selectionScanRunning = false; }
+            }
+        }
+
+        private void ScanSelectedPmTool(Control parent, bool forceFingerprint)
+        {
+            if (parent == null || !parent.Visible) return;
+            foreach (Control child in parent.Controls)
+            {
+                if (!child.Visible) continue;
+                CogPMAlignEditV2 singleEdit = child as CogPMAlignEditV2;
+                if (singleEdit != null && singleEdit.Subject != null)
+                {
+                    ReportSelectedTool(singleEdit.Subject, forceFingerprint);
+                    return;
+                }
+                CogPMAlignMultiEditV2 multiEdit = child as CogPMAlignMultiEditV2;
+                if (multiEdit != null && multiEdit.Subject != null)
+                {
+                    ReportSelectedTool(multiEdit.Subject, forceFingerprint);
+                    return;
+                }
+                ScanSelectedPmTool(child, forceFingerprint);
+            }
+        }
+
+        private void ReportSelectedTool(object tool, bool forceFingerprint)
+        {
+            bool toolChanged = !ReferenceEquals(tool, _lastSelectedPmTool);
+            if (!toolChanged && !forceFingerprint)
+                return;
+
+            bool lockTaken = false;
+            string path = null;
+            string fingerprint = null;
+            try
+            {
+                if (_blockGate != null)
+                {
+                    // ch:v1.3.69 非阻塞取锁：检测线程正在 block.Run 时本拍直接跳过，不卡 UI
+                    System.Threading.Monitor.TryEnter(_blockGate, 0, ref lockTaken);
+                    if (!lockTaken)
+                        return;
+                }
+                fingerprint = TemplateDiagnostics.DescribeSelectedTool(block1, tool, out path);
+                if (fingerprint != null && fingerprint.StartsWith("读取选中工具异常", StringComparison.Ordinal))
+                {
+                    int nowErr = Environment.TickCount;
+                    if (unchecked(nowErr - _lastScanErrorLogMs) >= 5000)
+                    {
+                        _lastScanErrorLogMs = nowErr;
+                        MsgErroeLog.WriteLog("【模板取证】当前打开工具读取异常 camera=" + _cameraNo
+                            + " path=\"" + (path ?? "<未匹配>") + "\" " + fingerprint);
+                    }
+                    return;
+                }
+                if (!toolChanged && string.Equals(fingerprint, _lastSelectedFingerprint, StringComparison.Ordinal))
+                    return;
+                _lastSelectedPmTool = tool;
+                _lastSelectedFingerprint = fingerprint;
+            }
+            catch (Exception ex)
+            {
+                int nowErr = Environment.TickCount;
+                if (unchecked(nowErr - _lastScanErrorLogMs) >= 5000)
+                {
+                    _lastScanErrorLogMs = nowErr;
+                    MsgErroeLog.WriteLog("【模板取证】当前打开工具快照异常 camera=" + _cameraNo + ":" + ex.Message);
+                }
+                return;
+            }
+            finally
+            {
+                if (lockTaken) System.Threading.Monitor.Exit(_blockGate);
+            }
+
+            // ch:v1.3.69 截图/写盘移到锁外，避免持有 blockLock 时做 GDI 拷贝与 PNG 编码阻塞检测
+            string screenshot = toolChanged
+                ? TemplateDiagnostics.CaptureEditorWindow(this, _cameraNo, path)
+                : "定时复查不重复截图";
+            MsgErroeLog.WriteLog("【模板取证】当前打开工具 camera=" + _cameraNo
+                + " path=\"" + (path ?? "<未匹配>") + "\" " + screenshot
+                + "\r\n" + fingerprint);
         }
     }
 }

@@ -570,6 +570,8 @@
     <Compile Include="ClassIni.cs" />
     <!-- ch:v1.3.68 方案保存原子写 + 滚动备份 -->
     <Compile Include="AtomicFileSave.cs" />
+    <!-- ch:v1.3.69 模板/ROI 只读取证 -->
+    <Compile Include="TemplateDiagnostics.cs" />
     <Compile Include="ErrorLog.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
