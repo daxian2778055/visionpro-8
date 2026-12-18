@@ -972,6 +972,12 @@ namespace WindowsFormsApplication1
         int camera_sum;
         private ClassIni canshuIni = new ClassIni();
         private ClassIni duini = new ClassIni();
+        // ch:v1.3.71 授权文件读写互斥（启动/巡检/解码可能并发访问 canshuIni/duini）
+        private readonly object _authIoLock = new object();
+        private const string AuthIniDefaultPath = "C:\\Program Files\\test.ini";
+        private int _authRecheckRunning = 0; // ch:v1.3.71 授权复判后台任务去重
+        private string _label12NormalText; // ch:v1.3.71 授权恢复正常界面时还原 label12 文本
+        private volatile bool _authUiShowsActivation; // ch:v1.3.71 当前是否处于授权激活界面（仅此状态才在复判通过时恢复界面）
         #region 初始化
         private void InitializeJobManager()
         {
@@ -3307,84 +3313,21 @@ namespace WindowsFormsApplication1
         }
         private void Form1_Load(object sender, EventArgs e)
         {
-            int dayt = 0;
-            int dayz = 0;
-            string zhongjian = "22";
-
-            string code = canshuIni.ReadString("code1", "code2", "");
-            if (code == "")
-            {
-                Thread.Sleep(200);
-                code = canshuIni.ReadString("code1", "code2", "");
-                if (code == "")
-                {
-                    MessageBox.Show("未读到");
-                }
-            }
-            try
-            {
-                duini.ReadINIFile("C:\\Program Files\\test.ini");
-            }
-            catch (Exception ex)
-            {
-                ShowAlertFromBackground(ex.Message + ":1488");
-            }
-            string code1 = duini.ReadString("1", "2", "");
-            string code2 = duini.ReadString("1", "3", "");
-            string code3 = duini.ReadString("1", "4", "");
-            Thread.Sleep(20);
-            try
-            {
-                if (int.Parse(code1) - int.Parse(code3) <= 1)
-                {
-                    daoqi = "软件剩余时间1天，请联系厂家!";
-                }
-                else
-                    daoqi = "";
-            }
-            catch (Exception ex)
-            { MsgErroeLog.WriteLog("异常:" + ex.Message); }
-            if (code != "")
-            {
-                try
-                {
-                    try
-                    {
-                        dayt = int.Parse(code.Substring(int.Parse(code.Substring(code.Length - 2)), 5)) - ((int)DateTime.Now.ToOADate());
-                    }
-                    catch
-                    {
-                        try
-                        {
-                            code = canshuIni.ReadString("code1", "code2", "");
-                            dayt = int.Parse(code.Substring(int.Parse(code.Substring(code.Length - 2)), 5)) - ((int)DateTime.Now.ToOADate());
-                        }
-                        catch (Exception ex)
-                        {
-                            ShowAlertFromBackground(ex.Message + ":1501:" + code);
-                        }
-                    }
-                    if (dayt >= 0)
-                    {
-                        zhongjian = code.Substring(int.Parse(code.Substring(code.Length - 2)), 5);
-                    }
-                    else
-                        zhongjian = DateTime.Now.ToOADate().ToString();
-                    if (int.Parse(code1) > ((int)DateTime.Now.ToOADate()) && int.Parse(code2) <= ((int)DateTime.Now.ToOADate()) && int.Parse(code3) <= ((int)DateTime.Now.ToOADate()))
-                    {
-                        dayz = 1;
-                    }
-                    else
-                        dayz = 0;
-                    if (int.Parse(code3) <= ((int)DateTime.Now.ToOADate()))
-                        duini.WriteString("1", "4", ((int)DateTime.Now.ToOADate()).ToString());
-                }
-
-                catch (Exception ex)
-                {
-                    MsgErroeLog.WriteLog(ex.Message + ":1520:" + code1);
-                }
-            }
+            // ch:v1.3.71 授权判定统一收口到 EvaluateAuth：不再弹“未读到/读文件异常”等阻塞弹窗，
+            //   开机 BIOS 时钟跑偏/授权文件暂时读不到时按“时间可疑/数据缺失”延后复判，不误判到期；
+            //   真到期仍按原判定式处理并显示二维码解码界面
+            _label12NormalText = label12.Text;
+            AuthSnapshot auth = EvaluateAuth();
+            int dayz = auth.Pass ? 1 : 0;
+            string zhongjian = auth.ZhongJian;
+            UpdateDaoqiText(auth);
+            if (auth.Detail.Length > 0)
+                MsgErroeLog.WriteLog("授权检查:" + auth.Detail + " pass=" + auth.Pass
+                    + " now=" + AuthClockGuard.DateText(auth.NowOa)
+                    + " 到期=" + AuthClockGuard.DateText(auth.ExpiryOa)
+                    + " 起始=" + AuthClockGuard.DateText(auth.StartOa)
+                    + " 上次=" + AuthClockGuard.DateText(auth.LastRunOa)
+                    + " 时钟可疑=" + auth.ClockUnreliable + " 数据缺失=" + auth.DataMissing);
             try
             {
                 day2 = GetCPUSerialnumber(zhongjian);
@@ -3395,6 +3338,7 @@ namespace WindowsFormsApplication1
             };
             if (dayz == 0)
             {
+                _authUiShowsActivation = true;
                 checkedListBox1.SetItemChecked(0, false);
                 checkedListBox1.SetItemChecked(1, false);
                 checkedListBox1.SetItemChecked(2, false);
@@ -3414,6 +3358,7 @@ namespace WindowsFormsApplication1
             }
             else
             {
+                _authUiShowsActivation = false;
                 checkedListBox1.SetItemChecked(0, true);
                 checkedListBox1.SetItemChecked(1, true);
                 checkedListBox1.SetItemChecked(2, true);
@@ -3429,6 +3374,9 @@ namespace WindowsFormsApplication1
                 //   按当前门闩状态决定：仍在加载才 0，否则直接 1（Frm2 计时器会自行关闭）。
                 Frm2.start = (Volatile.Read(ref qiehuanzhong) == 0) ? 1 : 0;
             }
+            // ch:v1.3.71 时钟可疑/授权文件暂不可读时后台复判（不阻塞启动），通过后自动恢复正常界面
+            if (dayz == 0 && (auth.ClockUnreliable || auth.DataMissing || !auth.CodeFound))
+                ScheduleAuthRecheck();
             this.DesktopLocation = new Point(150, 150);
 
             label8.BringToFront();
@@ -5873,6 +5821,15 @@ namespace WindowsFormsApplication1
             while (!closing)
             {
                 Thread.Sleep(35);
+                // ch:v1.3.71 把运行状态同步给三个通讯窗：仅运行中才消费触发并回写返回值，避免未运行/启动阶段吞掉触发
+                try
+                {
+                    bool armed = yunxing;
+                    if (modbustcp != null) modbustcp.triggerArmed = armed;
+                    if (modbusrtu != null) modbusrtu.triggerArmed = armed;
+                    if (omron != null) omron.triggerArmed = armed;
+                }
+                catch { }
                 if (zhuanhuan == 0)
                 {
                     zhuanhuan = 1;
@@ -9721,22 +9678,94 @@ namespace WindowsFormsApplication1
 
         private void button5_Click_1(object sender, EventArgs e)
         {
-            if ((int)DateTime.Now.ToOADate() > 44460 && textBox4.Text.Trim().Length > 10)
+            // ch:v1.3.71 解码加固：先校验授权串与系统时间，再写授权文件（默认无权限时回退程序目录 test.ini），
+            //   最后写 code.ini；任一步失败明确报错，不再先破坏 code.ini 再解析
+            try
             {
-                try
+                string input = (textBox4.Text ?? "").Trim();
+                if (input.Length <= 10)
                 {
-                    int time111;
-                    canshuIni.WriteString("code1", "code2", textBox4.Text.Trim());
-                    time111 = int.Parse(textBox4.Text.Trim().Substring(int.Parse(textBox4.Text.Trim().Substring(textBox4.Text.Trim().Length - 2)), 5));
-                    duini.WriteString("1", "4", ((int)DateTime.Now.ToOADate()).ToString());
-                    duini.WriteString("1", "3", ((int)DateTime.Now.ToOADate()).ToString());
-                    duini.WriteString("1", "2", time111.ToString());
-                    MessageBox.Show("解码结束，请重启软件!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MsgErroeLog.WriteLog("解码:授权串长度不足 len=" + input.Length);
+                    return;
                 }
-                catch (Exception ex)
+                int nowOa = (int)DateTime.Now.ToOADate();
+                if (!AuthClockGuard.SystemDateLooksSane(nowOa))
                 {
-                    MessageBox.Show(ex.Message);
+                    MsgErroeLog.WriteLog("解码:系统日期异常 now=" + AuthClockGuard.DateText(nowOa));
+                    MessageBox.Show("系统日期异常（" + AuthClockGuard.DateText(nowOa) + "），请先校准系统时间后再解码。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
+                int expiryOa;
+                if (!TryParseAuthCodeDate(input, out expiryOa))
+                {
+                    MsgErroeLog.WriteLog("解码:授权串格式错误 len=" + input.Length);
+                    MessageBox.Show("授权串格式错误，请核对后重试。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (expiryOa <= nowOa)
+                {
+                    MsgErroeLog.WriteLog("解码:授权串已过期 expiry=" + AuthClockGuard.DateText(expiryOa) + " now=" + AuthClockGuard.DateText(nowOa));
+                    MessageBox.Show("该授权串已过期（到期日 " + AuthClockGuard.DateText(expiryOa) + "），请更换新的授权串。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                bool wroteFallback = false;
+                lock (_authIoLock)
+                {
+                    string authPath = GetAuthIniPath();
+                    try
+                    {
+                        duini.ReadINIFile(authPath);
+                        duini.WriteString("1", "3", nowOa.ToString(CultureInfo.InvariantCulture));
+                        duini.WriteString("1", "2", expiryOa.ToString(CultureInfo.InvariantCulture));
+                        duini.WriteString("1", "4", nowOa.ToString(CultureInfo.InvariantCulture));
+                    }
+                    catch (Exception ex)
+                    {
+                        // 默认授权文件无写权限时回退到程序目录 test.ini，并记录路径到 code.ini，避免“解码成功但到期日没更新”
+                        string fallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.ini");
+                        try
+                        {
+                            duini.ReadINIFile(fallback);
+                            duini.WriteString("1", "3", nowOa.ToString(CultureInfo.InvariantCulture));
+                            duini.WriteString("1", "2", expiryOa.ToString(CultureInfo.InvariantCulture));
+                            duini.WriteString("1", "4", nowOa.ToString(CultureInfo.InvariantCulture));
+                            wroteFallback = true;
+                            MsgErroeLog.WriteLog("解码:默认授权文件写入失败(" + ex.Message + ")，已回退写入 " + fallback);
+                        }
+                        catch (Exception ex2)
+                        {
+                            MsgErroeLog.WriteLog("解码:写授权文件失败 path=" + authPath + " err=" + ex.Message + " 回退失败:" + ex2.Message);
+                            MessageBox.Show("解码失败：无法写入授权文件。\r\n" + authPath + "\r\n请以管理员身份运行软件后重试。\r\n\r\n" + ex.Message,
+                                "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            return;
+                        }
+                    }
+                    try
+                    {
+                        canshuIni.WriteString("code1", "code2", input);
+                        if (wroteFallback)
+                        {
+                            string fallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test.ini");
+                            try { canshuIni.WriteString("auth", "test_ini_path", fallback); }
+                            catch (Exception ex) { MsgErroeLog.WriteLog("解码:写授权文件路径失败:" + ex.Message); }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        MsgErroeLog.WriteLog("解码:写code.ini失败:" + ex.Message);
+                        MessageBox.Show("解码失败：无法写入 code.ini。\r\n" + ex.Message + "\r\n请以管理员身份运行软件后重试。",
+                            "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                }
+                MsgErroeLog.WriteLog("解码成功 expiry=" + AuthClockGuard.DateText(expiryOa) + (wroteFallback ? " (回退授权文件)" : ""));
+                MessageBox.Show("解码结束，请重启软件!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("解码异常:" + ex);
+                MessageBox.Show("解码失败：" + ex.Message, "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
         CogRectangleAffine cra;
@@ -18116,145 +18145,282 @@ namespace WindowsFormsApplication1
                 groupBox22.Visible = false;
             }));
         }
-        // ch:R48 P2-2 daoqi_jiankong 运行在线程池线程：原实现直接 MessageBox.Show（无属主、阻塞池线程，
-        //   定时检查期间可叠加多个弹窗）。统一封送 UI 线程；句柄未建立/窗体已释放时退化为日志。
-        private void ShowAlertFromBackground(string message)
-        {
-            try
-            {
-                if (IsDisposed || !IsHandleCreated)
-                {
-                    MsgErroeLog.WriteLog("后台告警(未弹窗):" + message);
-                    return;
-                }
-                Action show = () =>
-                {
-                    if (!IsDisposed)
-                        MessageBox.Show(message);
-                };
-                if (InvokeRequired)
-                    BeginInvoke(show);
-                else
-                    show();
-            }
-            catch (Exception ex)
-            {
-                MsgErroeLog.WriteLog("后台告警封送失败:" + ex.Message + " 原消息:" + message);
-            }
-        }
-        private void daoqi_jiankong()
-        {
-            int dayt = 0;
-            int dayz = 0;
-            string zhongjian = "22";
+        #region 授权（ch:v1.3.71 统一收口：误判到期/弹窗/解码写入修复）
 
-            string code = canshuIni.ReadString("code1", "code2", "");
-            if (code == "")
-            {
-                Thread.Sleep(20);
-                code = canshuIni.ReadString("code1", "code2", "");
-                if (code == "")
-                {
-                    MsgErroeLog.WriteLog("未读到");
-                    ShowAlertFromBackground("未读到");
-                }
-            }
+        /// <summary>ch:v1.3.71 授权快照：一次读取 code.ini 与授权文件后的判定结果。</summary>
+        private sealed class AuthSnapshot
+        {
+            public string Code = "";
+            public bool CodeFound;
+            public bool DataMissing = true;
+            public bool ClockUnreliable;
+            public bool Pass;
+            public int ExpiryOa;
+            public int StartOa;
+            public int LastRunOa;
+            public int NowOa;
+            public int CodeExpiryOa;
+            public string ZhongJian = "22";
+            public string Detail = "";
+        }
+
+        /// <summary>ch:v1.3.71 授权文件路径：默认 C:\Program Files\test.ini，可在 code.ini [auth] test_ini_path 覆盖（解码写失败回退程序目录时记录）。</summary>
+        private string GetAuthIniPath()
+        {
             try
             {
-                duini.ReadINIFile("C:\\Program Files\\test.ini");
+                string p = (canshuIni.ReadString("auth", "test_ini_path", "") ?? "").Replace("\0", "").Trim();
+                if (p.Length > 0) return p;
             }
-            catch (Exception ex)
-            {
-                ShowAlertFromBackground(ex.Message + ":1488");
-            }
-            string code1 = duini.ReadString("1", "2", "");
-            string code2 = duini.ReadString("1", "3", "");
-            string code3 = duini.ReadString("1", "4", "");
-            Thread.Sleep(5);
-            try
-            {
-                if (int.Parse(code1) - int.Parse(code3) <= 1)
-                {
-                    daoqi = "软件剩余时间1天，请联系厂家!";
-                }
-                else
-                    daoqi = "";
-            }
-            catch (Exception ex)
-            { MsgErroeLog.WriteLog("异常:" + ex.Message); }
-            if (code != "")
+            catch { }
+            return AuthIniDefaultPath;
+        }
+
+        /// <summary>ch:v1.3.71 解析授权串：末两位为日期字段偏移，偏移处 5 位数字为到期 OADate；越界/非数字返回 false。</summary>
+        private static bool TryParseAuthCodeDate(string code, out int expiryOa)
+        {
+            expiryOa = 0;
+            if (string.IsNullOrEmpty(code)) return false;
+            string s = code.Trim();
+            if (s.Length <= 7) return false;
+            int offset;
+            if (!int.TryParse(s.Substring(s.Length - 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out offset)) return false;
+            if (offset < 0 || offset + 5 > s.Length) return false;
+            if (!int.TryParse(s.Substring(offset, 5), NumberStyles.Integer, CultureInfo.InvariantCulture, out expiryOa)) return false;
+            if (expiryOa <= 0) return false;
+            try { DateTime.FromOADate(expiryOa); } catch { return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// ch:v1.3.71 读取并判定授权：与历史判定式一致（到期日 &gt; 今天 &amp;&amp; 起始日 &lt;= 今天 &amp;&amp; 上次运行日 &lt;= 今天），
+        ///   但把“系统时间不可信/授权文件暂不可读”单独标记，供上层延后复判而不是直接误判到期；
+        ///   任何读/写异常只记日志，不弹阻塞弹窗。
+        /// </summary>
+        private AuthSnapshot EvaluateAuth()
+        {
+            AuthSnapshot snap = new AuthSnapshot();
+            lock (_authIoLock)
             {
                 try
                 {
+                    snap.NowOa = (int)DateTime.Now.ToOADate();
+                    snap.Code = (canshuIni.ReadString("code1", "code2", "") ?? "").Replace("\0", "").Trim();
+                    if (snap.Code.Length == 0)
+                    {
+                        Thread.Sleep(200);
+                        snap.Code = (canshuIni.ReadString("code1", "code2", "") ?? "").Replace("\0", "").Trim();
+                    }
+                    snap.CodeFound = snap.Code.Length > 0;
+                    if (!snap.CodeFound) snap.Detail += "未读到code.ini授权串;";
+
+                    string authPath = GetAuthIniPath();
                     try
                     {
-                        dayt = int.Parse(code.Substring(int.Parse(code.Substring(code.Length - 2)), 5)) - ((int)DateTime.Now.ToOADate());
-                    }
-                    catch
-                    {
-                        try
+                        duini.ReadINIFile(authPath);
+                        string s1 = (duini.ReadString("1", "2", "") ?? "").Replace("\0", "").Trim();
+                        string s2 = (duini.ReadString("1", "3", "") ?? "").Replace("\0", "").Trim();
+                        string s3 = (duini.ReadString("1", "4", "") ?? "").Replace("\0", "").Trim();
+                        int expiry, start, lastRun;
+                        if (int.TryParse(s1, NumberStyles.Integer, CultureInfo.InvariantCulture, out expiry)
+                            && int.TryParse(s2, NumberStyles.Integer, CultureInfo.InvariantCulture, out start)
+                            && int.TryParse(s3, NumberStyles.Integer, CultureInfo.InvariantCulture, out lastRun))
                         {
-                            code = canshuIni.ReadString("code1", "code2", "");
-                            dayt = int.Parse(code.Substring(int.Parse(code.Substring(code.Length - 2)), 5)) - ((int)DateTime.Now.ToOADate());
+                            snap.ExpiryOa = expiry;
+                            snap.StartOa = start;
+                            snap.LastRunOa = lastRun;
+                            snap.DataMissing = false;
                         }
-                        catch (Exception ex)
+                        else
                         {
-                            ShowAlertFromBackground(ex.Message + ":1501:" + code);
+                            snap.Detail += "授权字段缺失/格式错误(" + authPath + "=" + s1 + "/" + s2 + "/" + s3 + ");";
                         }
                     }
-                    if (dayt >= 0)
+                    catch (Exception ex)
                     {
-                        zhongjian = code.Substring(int.Parse(code.Substring(code.Length - 2)), 5);
+                        snap.Detail += "读授权文件失败(" + authPath + "):" + ex.Message + ";";
+                        MsgErroeLog.WriteLog("授权:读取失败 path=" + authPath + " err=" + ex.Message);
                     }
-                    else
-                        zhongjian = DateTime.Now.ToOADate().ToString();
-                    if (int.Parse(code1) > ((int)DateTime.Now.ToOADate()) && int.Parse(code2) <= ((int)DateTime.Now.ToOADate()) && int.Parse(code3) <= ((int)DateTime.Now.ToOADate()))
-                    {
-                        dayz = 1;
-                    }
-                    else
-                        dayz = 0;
-                    if (int.Parse(code3) <= ((int)DateTime.Now.ToOADate()))
-                        duini.WriteString("1", "4", ((int)DateTime.Now.ToOADate()).ToString());
-                }
 
+                    if (!snap.DataMissing)
+                    {
+                        snap.ClockUnreliable = AuthClockGuard.ClockLooksUnreliable(snap.ExpiryOa, snap.StartOa, snap.LastRunOa, snap.NowOa);
+                        snap.Pass = snap.CodeFound && !snap.ClockUnreliable
+                            && AuthClockGuard.IsPass(snap.ExpiryOa, snap.StartOa, snap.LastRunOa, snap.NowOa);
+                        int? nextLastRun = AuthClockGuard.NextLastRunDay(snap.ExpiryOa, snap.StartOa, snap.LastRunOa,
+                            snap.NowOa, snap.DataMissing, snap.ClockUnreliable);
+                        if (nextLastRun.HasValue && nextLastRun.Value != snap.LastRunOa)
+                        {
+                            try { duini.WriteString("1", "4", nextLastRun.Value.ToString(CultureInfo.InvariantCulture)); }
+                            catch (Exception ex) { MsgErroeLog.WriteLog("授权:推进上次运行日失败:" + ex.Message); }
+                        }
+                    }
+                    else
+                    {
+                        snap.ClockUnreliable = !AuthClockGuard.SystemDateLooksSane(snap.NowOa);
+                    }
+
+                    if (TryParseAuthCodeDate(snap.Code, out snap.CodeExpiryOa))
+                    {
+                        snap.ZhongJian = snap.CodeExpiryOa >= snap.NowOa
+                            ? snap.CodeExpiryOa.ToString(CultureInfo.InvariantCulture)
+                            : snap.NowOa.ToString(CultureInfo.InvariantCulture);
+                    }
+                    else if (snap.CodeFound)
+                    {
+                        snap.Detail += "code.ini授权串解析失败;";
+                    }
+                }
                 catch (Exception ex)
                 {
-                    MsgErroeLog.WriteLog(ex.Message + ":10056:" + code1);
+                    snap.Detail += "授权判定异常:" + ex.Message + ";";
+                    snap.Pass = false;
                 }
             }
+            return snap;
+        }
+
+        /// <summary>ch:v1.3.71 到期提示文本（仅用于界面显示，不弹窗）。</summary>
+        private void UpdateDaoqiText(AuthSnapshot snap)
+        {
             try
             {
-                day2 = GetCPUSerialnumber(zhongjian);
+                if (snap == null || snap.DataMissing) { daoqi = ""; return; }
+                daoqi = (snap.ExpiryOa - snap.LastRunOa <= 1) ? "软件剩余时间1天，请联系厂家!" : "";
+            }
+            catch { daoqi = ""; }
+        }
+
+        /// <summary>
+        /// ch:v1.3.71 应用授权界面状态：未通过显示二维码解码界面；运行期复判通过后恢复正常界面。
+        ///   startup=true 时通过路径由 Form1_Load 原有分支处理（含 Frm2 进度窗），这里不重复操作。
+        /// </summary>
+        private void ApplyAuthUi(bool pass, bool startup)
+        {
+            try
+            {
+                Action ui = () =>
+                {
+                    try
+                    {
+                        if (IsDisposed) return;
+                        if (!pass)
+                        {
+                            _authUiShowsActivation = true;
+                            checkedListBox1.SetItemChecked(0, false);
+                            checkedListBox1.SetItemChecked(1, false);
+                            checkedListBox1.SetItemChecked(2, false);
+                            checkedListBox1.SetItemChecked(3, false);
+                            checkedListBox1.SetItemChecked(4, false);
+                            checkedListBox1.SetItemChecked(5, false);
+                            checkedListBox1.SetItemChecked(6, false);
+                            checkedListBox1.SetItemChecked(7, false);
+                            button2.Enabled = false;
+                            button1.Enabled = false;
+                            label12.Text = "加密中";
+                            button5.Visible = true;
+                            textBox4.Visible = true;
+                            pictureBox1.Visible = true;
+                            tableLayoutPanel1.Visible = false;
+                            getCode();
+                        }
+                        else if (!startup)
+                        {
+                            // 只在之前确实处于激活界面时才恢复，避免巡检通过时重置用户手动改过的相机勾选
+                            if (!_authUiShowsActivation) return;
+                            _authUiShowsActivation = false;
+                            checkedListBox1.SetItemChecked(0, true);
+                            checkedListBox1.SetItemChecked(1, true);
+                            checkedListBox1.SetItemChecked(2, true);
+                            checkedListBox1.SetItemChecked(3, true);
+                            checkedListBox1.SetItemChecked(4, true);
+                            checkedListBox1.SetItemChecked(5, true);
+                            checkedListBox1.SetItemChecked(6, true);
+                            checkedListBox1.SetItemChecked(7, true);
+                            button2.Enabled = true;
+                            button1.Enabled = true;
+                            label12.Text = _label12NormalText ?? "";
+                            button5.Visible = false;
+                            textBox4.Visible = false;
+                            pictureBox1.Visible = false;
+                            tableLayoutPanel1.Visible = true;
+                        }
+                    }
+                    catch (Exception ex) { MsgErroeLog.WriteLog("授权界面更新失败:" + ex.Message); }
+                };
+                if (InvokeRequired) BeginInvoke(ui);
+                else ui();
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("授权界面更新失败:" + ex.Message); }
+        }
+
+        /// <summary>
+        /// ch:v1.3.71 授权复判：开机 BIOS 时钟跑偏/授权文件暂不可读时后台每 2 秒复判一次，最多约 60 秒；
+        ///   复判通过恢复界面，真到期或数据齐全仍不通过则停止。
+        /// </summary>
+        private void ScheduleAuthRecheck()
+        {
+            if (Interlocked.CompareExchange(ref _authRecheckRunning, 1, 0) != 0) return;
+            Task.Run(() =>
+            {
+                try
+                {
+                    for (int i = 0; i < 30 && !closing; i++)
+                    {
+                        Thread.Sleep(2000);
+                        AuthSnapshot snap = EvaluateAuth();
+                        if (snap.Pass)
+                        {
+                            try { day2 = GetCPUSerialnumber(snap.ZhongJian); } catch { }
+                            UpdateDaoqiText(snap);
+                            ApplyAuthUi(true, false);
+                            MsgErroeLog.WriteLog("授权复判通过，已恢复正常界面 now=" + AuthClockGuard.DateText(snap.NowOa)
+                                + " 到期=" + AuthClockGuard.DateText(snap.ExpiryOa));
+                            return;
+                        }
+                        if (!snap.ClockUnreliable && !snap.DataMissing && snap.CodeFound)
+                        {
+                            // 时间可信且数据齐全仍不通过 = 真到期：保持二维码界面，不再复判
+                            return;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MsgErroeLog.WriteLog("授权复判异常:" + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _authRecheckRunning, 0);
+                }
+            });
+        }
+
+        private void daoqi_jiankong()
+        {
+            try
+            {
+                AuthSnapshot auth = EvaluateAuth();
+                UpdateDaoqiText(auth);
+                if (auth.Detail.Length > 0)
+                    MsgErroeLog.WriteLog("授权巡检:" + auth.Detail + " pass=" + auth.Pass
+                        + " now=" + AuthClockGuard.DateText(auth.NowOa)
+                        + " 到期=" + AuthClockGuard.DateText(auth.ExpiryOa)
+                        + " 起始=" + AuthClockGuard.DateText(auth.StartOa)
+                        + " 上次=" + AuthClockGuard.DateText(auth.LastRunOa)
+                        + " 时钟可疑=" + auth.ClockUnreliable + " 数据缺失=" + auth.DataMissing);
+                try { day2 = GetCPUSerialnumber(auth.ZhongJian); }
+                catch (Exception ex) { MsgErroeLog.WriteLog(ex.Message + ":对比"); }
+                ApplyAuthUi(auth.Pass, false);
+                if (!auth.Pass && (auth.ClockUnreliable || auth.DataMissing || !auth.CodeFound))
+                    ScheduleAuthRecheck();
             }
             catch (Exception ex)
             {
-                MsgErroeLog.WriteLog(ex.Message + ":对比");
-            };
-            if (dayz == 0)
-            {
-                // ch:授权到期界面更新（timer2 的 Task 线程调用，转 UI 线程执行）
-                Action uiAction = () =>
-                {
-                    checkedListBox1.SetItemChecked(0, false);
-                    checkedListBox1.SetItemChecked(1, false);
-                    checkedListBox1.SetItemChecked(2, false);
-                    checkedListBox1.SetItemChecked(3, false);
-                    button2.Enabled = false;
-                    button1.Enabled = false;
-                    label12.Text = "加密中";
-                    button5.Visible = true;
-                    textBox4.Visible = true;
-                    pictureBox1.Visible = true;
-                    tableLayoutPanel1.Visible = false;
-                    getCode();
-                };
-                if (this.InvokeRequired)
-                    this.BeginInvoke(uiAction);
-                else
-                    uiAction();
+                MsgErroeLog.WriteLog("授权巡检异常:" + ex.Message);
             }
         }
+        #endregion
         private void 相机1ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             jiankong_Huamian(myjob1);

@@ -54,6 +54,11 @@ namespace WindowsFormsApplication1
         private readonly object finsDicLock = new object();
         // ch:v1.3.70 每通道最近一次轮询结果（成功值+时间戳/失败标记），供存图“产品编号来源”触发时读取
         private readonly CommChannelValueCache _channelValueCache = new CommChannelValueCache();
+        // ch:v1.3.71 仅运行中才消费触发并回写返回值；由 Form1 按 yunxing 同步，避免未运行/启动阶段吞掉触发
+        public volatile bool triggerArmed;
+        // ch:v1.3.71 触发返回值回写 + 锁存状态（防重复派发/回写失败重试）
+        private readonly CommTriggerFeedbackState _triggerFeedback = new CommTriggerFeedbackState();
+        private int _lastTriggerDiagLogMs = 0; // ch:v1.3.71 触发回写/派发诊断日志 5s 限流
         public  Dictionary<int, string[]> camera_dic = new Dictionary<int, string[]>();
         Dictionary<int, int[]> fins_name = new Dictionary<int, int[]>();
         Dictionary<int, int[]> fins_data = new Dictionary<int, int[]>();
@@ -1035,6 +1040,7 @@ namespace WindowsFormsApplication1
             wdini.WriteString("fins", "geshu", "0");
             lock (finsDicLock) { fins_dic.Clear(); }
             _channelValueCache.Clear(); // ch:v1.3.70 通道配置清空后旧缓存值立即失效
+            _triggerFeedback.ResetAll(); // ch:v1.3.71 通道配置清空后复位触发锁存
             // ch:清掉相机反馈映射，使检测结果输出彻底停止
             for (int i = 1; i <= 8; i++)
             {
@@ -1282,48 +1288,90 @@ namespace WindowsFormsApplication1
                                         shuju_temp = trig.Value;
                                         // ch:v1.3.60 字符串触发通道：值变化即触发（0x0000 也算），清零由 ClearStringTrigger 负责登记已处理值
                                         bool strTrig = WindowsFormsApplication1.StringTriggerRules.IsStringTriggerChannel(parValue[4], parValue[3]);
+                                        string trigDataVal = CommTriggerFeedbackState.Normalize(shuju_temp);
                                         foreach (var pap in camera_dic)
                                         {
-                                            if (pap.Value[0] == parValue[0])
+                                            if (pap.Value[0] != parValue[0]) continue;
+
+                                            if (pap.Key == 10)
                                             {
-                                                if (pap.Key == 10 && qiehuanzhong == 0)
+                                                if (qiehuanzhong == 0 && qiehuan(shuju_temp.Replace("\0", "")) == 1)
                                                 {
-
-                                                    if (qiehuan(shuju_temp.Replace("\0", "")) == 1)
+                                                    if (File.Exists(lujing.Replace("\0", "")))
                                                     {
-                                                        if (File.Exists(lujing.Replace("\0", "")))
+                                                        qiehuanzhong = 1;
+                                                        SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString());
+                                                        getData(this, E);
+                                                    }
+                                                    else
+                                                    {
+                                                        lock (_omronIoLock)
                                                         {
-                                                            qiehuanzhong = 1;
-                                                            SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString());
-                                                            getData(this, E);
-                                                        }
-                                                        else
-                                                        {
-                                                            lock (_omronIoLock)
+                                                            if (!camera_dic[10][1].Contains("无"))
                                                             {
-                                                                if (!camera_dic[10][1].Contains("无"))
-                                                                {
-                                                                    camera_dic[10][4] = camera_dic[10][1];
-                                                                }
+                                                                camera_dic[10][4] = camera_dic[10][1];
                                                             }
-                                                            MsgErroeLog.WriteLog("方案路径:" + lujing + ":不存在!");
                                                         }
+                                                        MsgErroeLog.WriteLog("方案路径:" + lujing + ":不存在!");
                                                     }
                                                 }
-                                                else if (pap.Key != 10)
-                                                {
-                                                    if (camera_dic[pap.Key][2] == "true")
-                                                    {
-                                                        if (shuju_temp != camera_dic[pap.Key][1])
-                                                        {
-                                                            SelectionChangedEventArgs E = new SelectionChangedEventArgs(shuju_temp, pap.Key.ToString(), strTrig);
-                                                            getData(this, E);
-                                                            // ch:v1.3.60 字符串触发的“已处理值”由 ClearStringTrigger 写成清零串，不能被原值覆盖
-                                                            if (!strTrig) camera_dic[pap.Key][1] = shuju_temp; // ch:P2-⑥ 记录已处理触发值，防止 PLC 触发字保持期间重复触发采图
-                                                        }
-                                                    }
+                                                continue;
+                                            }
 
+                                            string[] cam = pap.Value;
+                                            if (cam == null || cam.Length < 6 || cam[2] != "true") continue;
+
+                                            // ch:v1.3.60 字符串触发：保持原逻辑（ClearStringTrigger 写清零串并登记已处理值）
+                                            if (strTrig)
+                                            {
+                                                if (shuju_temp != cam[1])
+                                                {
+                                                    TryDispatchTriggerEvent(pap.Key, shuju_temp, true);
                                                 }
+                                                continue;
+                                            }
+
+                                            // ch:v1.3.71 int/long/float 触发：读到非“返回值”时派发一次并把“返回值”(如0)回写触发寄存器，
+                                            //   形成 PLC 写 1 → 本机拍照 → 写 0 闭环；锁存保证回写失败时下轮只重试回写不重复拍照
+                                            string returnVal = CommTriggerFeedbackState.Normalize(cam[1]);
+                                            bool returnValid = CommTriggerFeedbackState.IsValidReturnValue(parValue[4], returnVal);
+                                            if (pap.Key >= 1 && pap.Key <= 8 && returnValid)
+                                            {
+                                                bool valueEqualsReturn = string.Equals(trigDataVal, returnVal, StringComparison.Ordinal);
+                                                TriggerFeedbackAction action = CommTriggerFeedbackState.Decide(
+                                                    triggerArmed, true, true, valueEqualsReturn, _triggerFeedback.IsLatched(pap.Key));
+
+                                                if (action == TriggerFeedbackAction.None)
+                                                {
+                                                    _triggerFeedback.Reset(pap.Key);
+                                                    continue;
+                                                }
+
+                                                if (action == TriggerFeedbackAction.DispatchThenAck)
+                                                {
+                                                    if (!TryDispatchTriggerEvent(pap.Key, shuju_temp, false))
+                                                    {
+                                                        continue;
+                                                    }
+                                                    _triggerFeedback.MarkDispatched(pap.Key);
+                                                }
+
+                                                if (!WriteTriggerFeedbackValue(parValue, returnVal, gridUi))
+                                                {
+                                                    LogTriggerDiag("fins 触发反馈回写失败 cam=" + pap.Key + " ch=" + parValue[0] + " 返回值=" + returnVal);
+                                                }
+                                                continue;
+                                            }
+
+                                            // 返回值无效（空/非数字）或相机9等：兼容旧逻辑，按变化派发并登记已处理值，避免重复触发
+                                            if (shuju_temp != cam[1])
+                                            {
+                                                string oldReturn = cam[1];
+                                                TryDispatchTriggerEvent(pap.Key, shuju_temp, false);
+                                                cam[1] = shuju_temp;
+                                                if (pap.Key >= 1 && pap.Key <= 8)
+                                                    LogTriggerDiag("fins 相机" + pap.Key + " 返回值无效(ch=" + cam[0] + " 返回值=" + (oldReturn ?? "")
+                                                        + " 格式=" + (parValue[4] ?? "") + ")，按旧逻辑消费触发");
                                             }
                                         }
                                     }
@@ -1338,6 +1386,122 @@ namespace WindowsFormsApplication1
                 }
             }
         }
+        /// <summary>ch:v1.3.71 触发回写/派发诊断日志 5s 限流，避免持续性故障每轮刷屏。</summary>
+        private void LogTriggerDiag(string message)
+        {
+            int now = Environment.TickCount;
+            if (unchecked(now - _lastTriggerDiagLogMs) < 5000) return;
+            _lastTriggerDiagLogMs = now;
+            MsgErroeLog.WriteLog(message);
+        }
+
+        /// <summary>ch:v1.3.71 派发一次触发事件；无订阅者或订阅者抛异常返回 false（调用方不锁存、不回写，下轮重试）。</summary>
+        private bool TryDispatchTriggerEvent(int cam, string selection, bool isStringTrigger)
+        {
+            try
+            {
+                GetSeletionData handler = getData;
+                if (handler == null) return false;
+                SelectionChangedEventArgs e = new SelectionChangedEventArgs(selection,
+                    cam.ToString(System.Globalization.CultureInfo.InvariantCulture), isStringTrigger);
+                handler(this, e);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogTriggerDiag("fins 触发派发异常 cam=" + cam + ":" + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// ch:v1.3.71 把界面“返回值”（如 0）回写到触发通道（Fins 地址带 D 前缀），形成触发闭环。
+        ///   支持 int / long / float 三种格式（string 触发走 ClearStringTrigger，不在此处理）。
+        /// </summary>
+        private bool WriteTriggerFeedbackValue(string[] channel, string returnValue, bool gridUi)
+        {
+            try
+            {
+                if (omronFinsNet == null || channel == null || channel.Length < 5) return false;
+                int addrBase;
+                int length;
+                if (!int.TryParse(channel[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out addrBase)) return false;
+                if (!int.TryParse(channel[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out length) || length < 1) return false;
+                string format = (channel[4] ?? "").Trim().ToLowerInvariant();
+                string text = CommTriggerFeedbackState.Normalize(returnValue);
+                if (text.Length == 0) return false;
+                bool any = false;
+
+                if (format == "int")
+                {
+                    short v;
+                    if (!short.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+                    for (int j = 0; j < length; j++)
+                    {
+                        int addr = addrBase + j;
+                        OperateResult wr = omronFinsNet.Write("D" + addr.ToString(System.Globalization.CultureInfo.InvariantCulture), v);
+                        if (wr == null || !wr.IsSuccess) return false;
+                        any = true;
+                        UpdateTriggerGridCell(addr, v.ToString(System.Globalization.CultureInfo.InvariantCulture), gridUi);
+                    }
+                }
+                else if (format == "long")
+                {
+                    int v;
+                    if (!int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+                    for (int j = 0; j < length; j += 2)
+                    {
+                        int addr = addrBase + j;
+                        OperateResult wr = omronFinsNet.Write("D" + addr.ToString(System.Globalization.CultureInfo.InvariantCulture), v);
+                        if (wr == null || !wr.IsSuccess) return false;
+                        any = true;
+                        UpdateTriggerGridCell(addr, v.ToString(System.Globalization.CultureInfo.InvariantCulture), gridUi);
+                    }
+                }
+                else if (format == "float")
+                {
+                    float v;
+                    if (!float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+                    for (int j = 0; j < length; j += 2)
+                    {
+                        int addr = addrBase + j;
+                        OperateResult wr = omronFinsNet.Write("D" + addr.ToString(System.Globalization.CultureInfo.InvariantCulture), v);
+                        if (wr == null || !wr.IsSuccess) return false;
+                        any = true;
+                        UpdateTriggerGridCell(addr, v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), gridUi);
+                    }
+                }
+                else
+                {
+                    return false;
+                }
+                return any;
+            }
+            catch (Exception ex)
+            {
+                LogTriggerDiag("fins 触发反馈回写异常:" + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>ch:v1.3.71 回写成功后同步数据监视表格中的触发寄存器显示值（Fins 地址带 D 前缀）。</summary>
+        private void UpdateTriggerGridCell(int addr, string valueText, bool gridUi)
+        {
+            if (!gridUi) return;
+            try
+            {
+                int baseAddr;
+                if (!int.TryParse(address_qishi.ToString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out baseAddr)) return;
+                int key = addr - baseAddr;
+                if (key < 0 || key >= 50) return;
+                if (!fins_data.ContainsKey(key)) return;
+                string cellText = "[D" + addr.ToString(System.Globalization.CultureInfo.InvariantCulture) + "] "
+                    + (valueText ?? "") + Environment.NewLine;
+                SetModbusGridValue(fins_data[key][0], fins_data[key][1], cellText);
+            }
+            catch { }
+        }
+
         // ch:R4 单事务入口：登记该相机结果并立即在同一把锁内消费（Monitor 可重入，xie 内部再次加锁不死锁）
         public void WriteCameraResult(int camIndex, string value)
         {

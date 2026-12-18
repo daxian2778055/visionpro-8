@@ -467,6 +467,8 @@
     <Compile Include="Core\StringTriggerRules.cs" />
     <Compile Include="Core\FrameProductCodeQueue.cs" />
     <Compile Include="Core\CommChannelInfo.cs" />
+    <Compile Include="Core\CommTriggerRules.cs" />
+    <Compile Include="Core\AuthClockGuard.cs" />
     <Compile Include="Core\MonitorGridLayout.cs" />
     <Compile Include="Core\CameraCountState.cs" />
     <Compile Include="Core\SchemeTablePanel.cs">
