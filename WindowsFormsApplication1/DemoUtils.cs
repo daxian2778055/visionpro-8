@@ -1,4 +1,4 @@
-﻿using HslCommunication;
+using HslCommunication;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -27,7 +27,7 @@ namespace WindowsFormsApplication1
             }
             else
             {
-                MessageBox.Show( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Read Failed {Environment.NewLine}Reason：{result.ToMessageShowString( )}" );
+                Lang.MsgBox( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Read Failed {Environment.NewLine}Reason：{result.ToMessageShowString( )}" );
             }
         }
         public static void ReadResultRender1<T>(OperateResult<T> result, string address,out string textBox)
@@ -51,11 +51,11 @@ namespace WindowsFormsApplication1
         {
             if (result.IsSuccess)
             {
-                MessageBox.Show( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Success" );
+                Lang.MsgBox( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Success" );
             }
             else
             {
-                MessageBox.Show( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Failed {Environment.NewLine} Reason：{result.ToMessageShowString( )}" );
+                Lang.MsgBox( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Failed {Environment.NewLine} Reason：{result.ToMessageShowString( )}" );
             }
         }
 
@@ -71,17 +71,17 @@ namespace WindowsFormsApplication1
                 OperateResult result = write( );
                 if (result.IsSuccess)
                 {
-                    MessageBox.Show( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Success" );
+                    Lang.MsgBox( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Success" );
                 }
                 else
                 {
-                    MessageBox.Show( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Failed {Environment.NewLine} Reason：{result.ToMessageShowString( )}" );
+                    Lang.MsgBox( DateTime.Now.ToString( "[HH:mm:ss] " ) + $"[{address}] Write Failed {Environment.NewLine} Reason：{result.ToMessageShowString( )}" );
                 }
             }
             catch(Exception ex)
             {
                 // 主要是为了捕获写入的值不正确的情况
-                MessageBox.Show( "Data for writting is not corrent: " + ex.Message );
+                Lang.MsgBox( "Data for writting is not corrent: " + ex.Message );
             }
         }
         public static void WriteResultRender1(Func<OperateResult> write, string address,out string err)
@@ -144,12 +144,12 @@ namespace WindowsFormsApplication1
                 }
                 else
                 {
-                    MessageBox.Show( "Read Failed：" + read.ToMessageShowString( ) );
+                    Lang.MsgBox( "Read Failed：" + read.ToMessageShowString( ) );
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show( "Read Failed：" + ex.Message );
+                Lang.MsgBox( "Read Failed：" + ex.Message );
             }
         }
         public static void BulkReadRenderResult(HslCommunication.Core.IReadWriteNet readWrite, string addTextBox, string lengthTextBox, string resultTextBox)
@@ -163,12 +163,12 @@ namespace WindowsFormsApplication1
                 }
                 else
                 {
-                    MessageBox.Show("Read Failed：" + read.ToMessageShowString());
+                    Lang.MsgBox("Read Failed：" + read.ToMessageShowString());
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Read Failed：" + ex.Message);
+                Lang.MsgBox("Read Failed：" + ex.Message);
             }
         }
         public static readonly string IpAddressInputWrong = "IpAddress input wrong";

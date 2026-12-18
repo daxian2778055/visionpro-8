@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -68,6 +68,7 @@ namespace WindowsFormsApplication1
         public SubSet()
         {
             InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
 
 
         }
@@ -256,7 +257,7 @@ namespace WindowsFormsApplication1
         private void SubSet_FormClosing(object sender, FormClosingEventArgs e)
         {
 
-            //  if (MessageBox.Show("将要关闭参数设置页面，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
+            //  if (Lang.MsgBox("将要关闭参数设置页面，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
             // {
             // Application.Exit();
                 cogResultsAnalysisEdit1.Subject = null;
@@ -379,6 +380,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_1.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch {
@@ -387,6 +389,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_1.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -401,6 +404,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_1.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch {
@@ -409,6 +413,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_1.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -422,6 +427,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_2.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -431,6 +437,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_2.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -444,6 +451,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_2.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch {
@@ -452,6 +460,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_2.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -465,6 +474,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_3.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch {
@@ -473,6 +483,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_3.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -486,6 +497,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_3.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch {
@@ -494,6 +506,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_3.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -507,6 +520,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_4.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -516,6 +530,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_4.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -529,6 +544,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_4.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -538,6 +554,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_4.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -551,6 +568,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_5.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -560,6 +578,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_5.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -573,6 +592,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_5.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -582,6 +602,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_5.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -595,6 +616,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_6.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -604,6 +626,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_6.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -617,6 +640,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_6.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -626,6 +650,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_6.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -639,6 +664,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_7.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -648,6 +674,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_7.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -661,6 +688,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_7.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -670,6 +698,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_7.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -683,6 +712,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_8.Tools["逻辑0"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -692,6 +722,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_8.Tools["CogResultsAnalysisTool0"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -705,6 +736,7 @@ namespace WindowsFormsApplication1
                 block_t = null;
                 block_t = block_8.Tools["逻辑1"] as CogResultsAnalysisTool;
                 // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                 cogResultsAnalysisEdit1.Subject = block_t;
             }
             catch
@@ -714,6 +746,7 @@ namespace WindowsFormsApplication1
                     block_t = null;
                     block_t = block_8.Tools["CogResultsAnalysisTool1"] as CogResultsAnalysisTool;
                     // InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
                     cogResultsAnalysisEdit1.Subject = block_t;
                 }
                 catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }

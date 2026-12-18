@@ -19,6 +19,7 @@ namespace WindowsFormsApplication1
         {
             InitializeComponent( );
             melsecSerial = new MelsecFxSerial( );
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言
         }
 
 
@@ -52,8 +53,7 @@ namespace WindowsFormsApplication1
         {
             panel2.Enabled = false;
             comboBox1.SelectedIndex = 2;
-            Program.Language = Settings1.Default.language;
-            Language( Program.Language );
+            // ch:v1.3.72 语言统一由 Lang 管理（移除 HSL 遗留的部分 Language 切换）
         }
 
 
@@ -61,7 +61,7 @@ namespace WindowsFormsApplication1
         {
             if (language == 2)
             {
-                Text = "Melsec Read PLC Demo";
+                Lang.Set(this, "三菱PLC访问Demo");
 
                 label1.Text = "parity:";
                 label3.Text = "Stop bits";
@@ -134,19 +134,19 @@ namespace WindowsFormsApplication1
         {
             if (!int.TryParse( textBox2.Text, out int baudRate ))
             {
-                MessageBox.Show( DemoUtils.BaudRateInputWrong );
+                Lang.MsgBox( DemoUtils.BaudRateInputWrong );
                 return;
             }
 
             if (!int.TryParse( textBox16.Text, out int dataBits ))
             {
-                MessageBox.Show( DemoUtils.DataBitsInputWrong );
+                Lang.MsgBox( DemoUtils.DataBitsInputWrong );
                 return;
             }
 
             if (!int.TryParse( textBox17.Text, out int stopBits ))
             {
-                MessageBox.Show( DemoUtils.StopBitInputWrong );
+                Lang.MsgBox( DemoUtils.StopBitInputWrong );
                 return;
             }
             
@@ -174,7 +174,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -347,7 +347,7 @@ namespace WindowsFormsApplication1
             }
             else
             {
-                MessageBox.Show( "Read Failed：" + read.ToMessageShowString( ) );
+                Lang.MsgBox( "Read Failed：" + read.ToMessageShowString( ) );
             }
         }
 
@@ -525,7 +525,7 @@ namespace WindowsFormsApplication1
                 Invoke( new Action( ( ) =>
                 {
                     button3.Enabled = true;
-                    MessageBox.Show( "Spend：" + (DateTime.Now - thread_time_start).TotalSeconds + Environment.NewLine + " Failed Count：" + failed );
+                    Lang.MsgBox( "Spend：" + (DateTime.Now - thread_time_start).TotalSeconds + Environment.NewLine + " Failed Count：" + failed );
                 } ) );
             }
         }

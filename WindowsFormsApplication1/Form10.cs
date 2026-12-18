@@ -1,4 +1,4 @@
-﻿using Cognex.VisionPro.ToolBlock;
+using Cognex.VisionPro.ToolBlock;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -18,6 +18,7 @@ namespace WindowsFormsApplication1
         {
             block3 = block_33;
             InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
             cogToolBlockEdit1.Subject = block3;
         }
 

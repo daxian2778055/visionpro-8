@@ -1,4 +1,4 @@
-﻿using Cognex.VisionPro;
+using Cognex.VisionPro;
 using Cognex.VisionPro.Display;
 using Cognex.VisionPro.PatInspect;
 using Cognex.VisionPro.ToolBlock;
@@ -27,6 +27,7 @@ namespace WindowsFormsApplication1
         {
             block4 = block_44;
             InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
             InitRecordRenderer();
    
             //绑定ToolBlock事件
@@ -226,7 +227,7 @@ namespace WindowsFormsApplication1
 
         private void timer2_Tick(object sender, EventArgs e)
         {
-            label3.Text = tishi;
+            Lang.Set(label3, tishi);
             if (Inspect1 != null)
             {
                 numericUpDown1.Enabled = true;

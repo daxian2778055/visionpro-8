@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -35,6 +35,7 @@ namespace WindowsFormsApplication1
             labelFallbackHint.Visible = false;
             labelFallbackHint.Location = new Point(label39.Left, label39.Bottom + 8);
             tabPage2.Controls.Add(labelFallbackHint);
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/下拉框随语言切换）
         }
         private ClassIni wdini = new ClassIni();
         public delegate void GetSeletionData(object Sender, SelectionChangedEventArgs e);
@@ -164,7 +165,7 @@ namespace WindowsFormsApplication1
                 comboBox3.Text = "COM3";
             }
 
-            Language( Program.Language );
+            // ch:v1.3.72 语言统一由 Lang 管理（移除 HSL 遗留的部分 Language 切换）
 
 
             fins_duxie = new Thread(new ThreadStart(Fins_duxie));
@@ -217,7 +218,7 @@ namespace WindowsFormsApplication1
             numericUpDown2.Value = address_length;
             numericUpDown3.Value = lunxun_time;
 
-            comboBox1.Text = wdini.ReadString("modbusrtu", "Parity", "无").Replace("\0", "");
+            Lang.SetComboValue(comboBox1, wdini.ReadString("modbusrtu", "Parity", "无").Replace("\0", ""));
             comboBox3.Text = wdini.ReadString("modbusrtu", "PortName", "COM3").Replace("\0", "");
             comboBox2.Text = wdini.ReadString("modbusrtu", "abcd", "CDAB").Replace("\0", "");
             textBox16.Text = wdini.ReadString("modbusrtu", "dataBits", "8").Replace("\0", "");
@@ -416,7 +417,7 @@ namespace WindowsFormsApplication1
         {
             if (language == 2)
             {
-                Text = "Modbus Rtu Read Demo";
+                Lang.Set(this, "Modbus Rtu访问Demo");
 
                 label1.Text = "Com:";
                 label3.Text = "baudRate:";
@@ -737,7 +738,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -750,7 +751,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -763,7 +764,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -777,7 +778,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -790,7 +791,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -803,7 +804,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -816,7 +817,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -829,7 +830,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -842,7 +843,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -856,7 +857,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show( ex.Message );
+                Lang.MsgBox( ex.Message );
             }
         }
 
@@ -886,7 +887,7 @@ namespace WindowsFormsApplication1
             }
             else
             {
-                MessageBox.Show( "Read Failed：" + read.ToMessageShowString( ) );
+                Lang.MsgBox( "Read Failed：" + read.ToMessageShowString( ) );
             }
         }
 
@@ -936,15 +937,15 @@ namespace WindowsFormsApplication1
 
         private void b5_Click(object sender, EventArgs e)
         {
-            if (b5.Text == "显示")
+            if (Lang.Is(b5, "显示"))
             {
                 tabControl1.Visible = true;
-                b5.Text = "隐藏";
+                Lang.Set(b5, "隐藏");
             }
             else
             {
                 tabControl1.Visible = false;
-                b5.Text = "显示";
+                Lang.Set(b5, "显示");
             }
         }
 
@@ -982,7 +983,7 @@ namespace WindowsFormsApplication1
                                     y = fins_data[int.Parse(p_temp.Value[1]) - int.Parse(p_temp.Value[1])][1];
                                     numericUpDown4.Value = int.Parse(p_temp.Value[2]);
                                     t1.Text = p_temp.Value[0];
-                                    cb2.Text = p_temp.Value[3];
+                                    Lang.SetComboValue(cb2, p_temp.Value[3]);
                                     cb3.Text = p_temp.Value[4];
                                 }
 
@@ -1199,7 +1200,7 @@ namespace WindowsFormsApplication1
                 fins_lunxunen = false;
                 decimal xuanzhong_temp = 0;
                 bool chongdie = false;
-                if (cb3.Text.Length > 1 && cb2.Text.Length > 1 && t1.Text.Length > 0)
+                if (cb3.Text.Length > 1 && Lang.ComboValue(cb2).Length > 1 && t1.Text.Length > 0)
                 {
                     if ((cb3.Text == "string" || cb3.Text == "int") || (numericUpDown5.Value % 2 == 0))
                     {
@@ -1232,12 +1233,12 @@ namespace WindowsFormsApplication1
                                     bool chongming = fins_dic.ContainsKey(nmAdd);
                                     if (chongdie || chongming)
                                     {
-                                        MessageBox.Show(chongdie ? "数据有重叠" : "通道名已存在：" + nmAdd);
+                                        Lang.MsgBox(chongdie ? "数据有重叠" : "通道名已存在：" + nmAdd);
                                     }
                                     else
                                     {
                                         lock (finsDicLock)
-                                            fins_dic.Add(nmAdd, new string[] { nmAdd, qAdd.ToString(), lenAdd.ToString(), cb2.Text, cb3.Text });
+                                            fins_dic.Add(nmAdd, new string[] { nmAdd, qAdd.ToString(), lenAdd.ToString(), Lang.ComboValue(cb2), cb3.Text });
                                         for (int i = 0; i < lenAdd; i++)
                                         {
                                             xuanzhong_temp = qAdd - Math.Truncate(numericUpDown1.Value) + i;
@@ -1253,33 +1254,33 @@ namespace WindowsFormsApplication1
                                         wdini.WriteString(geshu.ToString()+ "modbusrtu", "name", nmAdd);
                                         wdini.WriteString(geshu.ToString()+ "modbusrtu", "qishi", qAdd.ToString());
                                         wdini.WriteString(geshu.ToString()+ "modbusrtu", "changdu", lenAdd.ToString());
-                                        wdini.WriteString(geshu.ToString()+ "modbusrtu", "gaodiwei", cb2.Text);
+                                        wdini.WriteString(geshu.ToString()+ "modbusrtu", "gaodiwei", Lang.ComboValue(cb2));
                                         wdini.WriteString(geshu.ToString()+ "modbusrtu", "geshi", cb3.Text);
                                     }
                                 }
                                 else
                                 {
-                                    MessageBox.Show("数据组数不能超过10组");
+                                    Lang.MsgBox("数据组数不能超过10组");
                                 }
                             }
                             else
                             {
-                                MessageBox.Show("请设置此段数据的名称");
+                                Lang.MsgBox("请设置此段数据的名称");
                             }
                         }
                         else
                         {
-                            MessageBox.Show("数据地址超出限定范围");
+                            Lang.MsgBox("数据地址超出限定范围");
                         }
                     }
                     else
                     {
-                        MessageBox.Show("数据长度设置错误");
+                        Lang.MsgBox("数据长度设置错误");
                     }
                 }
                 else
                 {
-                    MessageBox.Show("数据不完整");
+                    Lang.MsgBox("数据不完整");
                 }
                 if (c1.CheckState == CheckState.Checked)
                 {
@@ -1288,7 +1289,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
                 if (c1.CheckState == CheckState.Checked)
                 {
                     fins_lunxunen = true;
@@ -1747,7 +1748,7 @@ namespace WindowsFormsApplication1
                             cb.SelectedIndex = cb.Items.IndexOf(oldText);
                         }
                         finally { _fankuiSyncing = false; }
-                        MessageBox.Show(this, "反馈通道「" + newText + "」已绑定到相机" + kv.Key + "，两相机绑同一通道会互相覆盖数据，请选择其它通道。", "绑定冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Lang.MsgBox(this, "反馈通道「" + newText + "」已绑定到相机" + kv.Key + "，两相机绑同一通道会互相覆盖数据，请选择其它通道。", "绑定冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                 }
@@ -2156,7 +2157,7 @@ namespace WindowsFormsApplication1
                     camera_dic[10][2] = "false";
                     wdini.WriteString("c10" + "modbusrtu", "fanhuien", "false");
                     MsgErroeLog.WriteLog("拒绝启用相机10方案切换：已启用通道 " + conflict);
-                    MessageBox.Show("同一台设备只允许一个通道控制方案切换。\r\n当前已启用：" + conflict +
+                    Lang.MsgBox("同一台设备只允许一个通道控制方案切换。\r\n当前已启用：" + conflict +
                         "\r\n请先关闭该通道的相机10使能，再启用本通道。", "方案切换配置冲突",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
@@ -2246,7 +2247,7 @@ namespace WindowsFormsApplication1
                 if (dupMsg != null)
                 {
                     MsgErroeLog.WriteLog("载图串重复拒绝保存:" + dupMsg);
-                    MessageBox.Show("载图触发串重复，无法确定切换目标：" + dupMsg + "\r\n\r\n请修改重复的载图串后再保存。", "载图串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("载图触发串重复，无法确定切换目标：" + dupMsg + "\r\n\r\n请修改重复的载图串后再保存。", "载图串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 _schemes.SetRows(schemeRows);
@@ -2261,7 +2262,7 @@ namespace WindowsFormsApplication1
             catch (Exception ex)
             {
                 MsgErroeLog.WriteLog("ModbusRTU 配置保存失败:" + ex);
-                MessageBox.Show("配置未完整保存：" + ex.Message + "\r\n\r\n部分键可能已写入，请确认 test.ini 未被占用/只读后重新保存。",
+                Lang.MsgBox("配置未完整保存：" + ex.Message + "\r\n\r\n部分键可能已写入，请确认 test.ini 未被占用/只读后重新保存。",
                     "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -2281,7 +2282,8 @@ namespace WindowsFormsApplication1
                 t24.Visible = t25.Visible = t26.Visible = t27.Visible = false;
                 label43.Visible = label42.Visible = label41.Visible = label40.Visible = false;
                 _schemePanel.SaveRequested += delegate { b3_Click(this, EventArgs.Empty); }; // ch:R14-2 就地保存=原"保存"逻辑
-                TabPage tp = new TabPage("方案表(≤100)");
+                TabPage tp = new TabPage();
+            Lang.Set(tp, "方案表(≤100)");
                 tp.Controls.Add(_schemePanel);
                 tabControl1.TabPages.Add(tp);
             }
@@ -3277,7 +3279,7 @@ namespace WindowsFormsApplication1
         {
             if (chushihua)
             {
-                wdini.WriteString("modbusrtu", "Parity", comboBox1.Text);
+                wdini.WriteString("modbusrtu", "Parity", Lang.ComboValue(comboBox1));
             }
         }
 

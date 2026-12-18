@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -195,6 +195,8 @@ namespace WindowsFormsApplication1
         {
             bool newMutexCreated = true;
             ErrorLog MsgErroeLog = new ErrorLog();
+            // ch:v1.3.72 语言初始化：在创建任何窗体/弹提示框前从 code.ini [ui] language 恢复语言（失败按中文启动）
+            Lang.InitFromIni(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "code.ini"));
             // ch:P3-⑥ 固定名称 + Global\ 前缀：原用 Assembly.FullName 属会话级互斥，
             //   多用户/远程桌面/快速切换场景下仍可多开；Global\ 前缀保证跨会话唯一。
             // ch:P2 非管理员账户对 Global\ 无权限会抛异常导致无法启动 → 由 CreateSingleInstanceMutex 自动降级 Local\
@@ -203,7 +205,7 @@ namespace WindowsFormsApplication1
             {
                 if (!newMutexCreated)
                 {
-                    MessageBox.Show("程序已启动！请不要启动多个程序");
+                    Lang.MsgBox("程序已启动！请不要启动多个程序");
                     System.Environment.Exit(0);
                 }
                 else
@@ -249,7 +251,7 @@ namespace WindowsFormsApplication1
                     catch (Exception ex)
                     {
                         MsgErroeLog.WriteLog("入口点异常" + ex.Message);
-                        MessageBox.Show("入口点异常" + ex.Message);
+                        Lang.MsgBox("入口点异常" + ex.Message);
                     }
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(false);
@@ -272,7 +274,7 @@ namespace WindowsFormsApplication1
             Exception ex = e.ExceptionObject as Exception;
             MsgErroeLog.WriteLog("未处理异常(进程将终止):" + (ex != null ? ex.ToString() : e.ExceptionObject.ToString()));
             WriteCrashDump(ex);
-            MessageBox.Show("程序发生未处理的异常，详细信息已写入日志文件与崩溃转储", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Lang.MsgBox("程序发生未处理的异常，详细信息已写入日志文件与崩溃转储", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         // ch:v1.3.65 P0 UI 异常防护：ThreadException 里弹 MessageBox 会开嵌套消息循环，高频 UI 异常
@@ -297,7 +299,7 @@ namespace WindowsFormsApplication1
             if (lastDlg == 0 || unchecked(now - lastDlg) >= 300000)
             {
                 System.Threading.Interlocked.Exchange(ref _lastUiExceptionDialogTick, now);
-                MessageBox.Show("界面操作发生异常，详细信息已写入日志文件", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Lang.MsgBox("界面操作发生异常，详细信息已写入日志文件", "程序异常", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }

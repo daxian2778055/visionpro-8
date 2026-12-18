@@ -26,6 +26,7 @@ using Cognex.VisionPro.Blob;
 using Cognex.VisionPro.CalibFix;
 using Cognex.VisionPro.Display;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace WindowsFormsApplication1
 {
@@ -977,6 +978,7 @@ namespace WindowsFormsApplication1
         private const string AuthIniDefaultPath = "C:\\Program Files\\test.ini";
         private int _authRecheckRunning = 0; // ch:v1.3.71 授权复判后台任务去重
         private string _label12NormalText; // ch:v1.3.71 授权恢复正常界面时还原 label12 文本
+        private bool _suppressLanguageChange; // ch:v1.3.72 程序同步 comboBox39 显示时抑制切换事件
         private volatile bool _authUiShowsActivation; // ch:v1.3.71 当前是否处于授权激活界面（仅此状态才在复判通过时恢复界面）
         #region 初始化
         private void InitializeJobManager()
@@ -1599,7 +1601,7 @@ namespace WindowsFormsApplication1
                     path_1 = path_1 + "方案已损坏";
                     MsgErroeLog.WriteLog(ex.Message + "方案加载失败!");
                     // ch:P1-13 原实现后台线程弹无 owner 模态框，可被主窗压底导致本线程永久停等；改封送 UI 带 owner
-                    SafeBeginInvoke(new Action(() => MessageBox.Show(this, "方案文件加载失败，请检查方案路径配置：" + ex.Message, "方案加载失败", MessageBoxButtons.OK, MessageBoxIcon.Error)));
+                    SafeBeginInvoke(new Action(() => Lang.MsgBox(this, "方案文件加载失败，请检查方案路径配置：" + ex.Message, "方案加载失败", MessageBoxButtons.OK, MessageBoxIcon.Error)));
                 }
                 int yanshi_ms = 5;
                 int.TryParse(canshuIni.ReadString("camera", "yanshi", "5").Replace("\0", ""), out yanshi_ms);
@@ -2055,11 +2057,11 @@ namespace WindowsFormsApplication1
                 }
                 //td1 = new Thread(new ThreadStart(getrecord_1));
                 //td1.Start();
-                listBox2.Items.Add("产品类型:相机1");
-                listBox2.Items.Add("检测数:");
-                listBox2.Items.Add("OK数:");
-                listBox2.Items.Add("NG数:");
-                listBox2.Items.Add("合格率:");
+                listBox2.Items.Add(Lang.F("产品类型:相机{0}", 1));
+                listBox2.Items.Add(Lang.T("检测数:"));
+                listBox2.Items.Add(Lang.T("OK数:"));
+                listBox2.Items.Add(Lang.T("NG数:"));
+                listBox2.Items.Add(Lang.T("合格率:"));
                 listBox2.Items.Add("~~~~~~~~~");
                 listBox1.Items.Add("record");
                 listBox1.Items.Add("record");
@@ -2108,11 +2110,11 @@ namespace WindowsFormsApplication1
                 {
                     if (manager1.JobCount > 1)
                     {
-                        listBox2.Items.Add("产品类型:相机2");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 2));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera2", "fen", pppp).Replace("\0", "");
@@ -2192,11 +2194,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 2)
                     {
-                        listBox2.Items.Add("产品类型:相机3");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 3));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera3", "fen", pppp).Replace("\0", "");
@@ -2254,11 +2256,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 3)
                     {
-                        listBox2.Items.Add("产品类型:相机4");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 4));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera4", "fen", pppp).Replace("\0", "");
@@ -2317,11 +2319,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 4)
                     {
-                        listBox2.Items.Add("产品类型:相机5");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 5));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera5", "fen", pppp).Replace("\0", "");
@@ -2381,11 +2383,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 5)
                     {
-                        listBox2.Items.Add("产品类型:相机6");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 6));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera6", "fen", pppp).Replace("\0", "");
@@ -2444,11 +2446,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 6)
                     {
-                        listBox2.Items.Add("产品类型:相机7");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 7));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera7", "fen", pppp).Replace("\0", "");
@@ -2507,11 +2509,11 @@ namespace WindowsFormsApplication1
                     }
                     if (manager1.JobCount > 7)
                     {
-                        listBox2.Items.Add("产品类型:相机8");
-                        listBox2.Items.Add("检测数:");
-                        listBox2.Items.Add("OK数:");
-                        listBox2.Items.Add("NG数:");
-                        listBox2.Items.Add("合格率:");
+                        listBox2.Items.Add(Lang.F("产品类型:相机{0}", 8));
+                        listBox2.Items.Add(Lang.T("检测数:"));
+                        listBox2.Items.Add(Lang.T("OK数:"));
+                        listBox2.Items.Add(Lang.T("NG数:"));
+                        listBox2.Items.Add(Lang.T("合格率:"));
                         listBox2.Items.Add("~~~~~~~~~");
                         pppp = "";
                         pppp = canshuIni.ReadString("camera8", "fen", pppp).Replace("\0", "");
@@ -2582,7 +2584,7 @@ namespace WindowsFormsApplication1
                 checkedListBox1.Enabled = false;
                 //CogFrameGrabberGigEs mf2 = new CogFrameGrabberGigEs();//获取已连接相机列表
                 //if (mf2.Count == 0)
-                //    MessageBox.Show("没有连接到相机！");
+                //    Lang.MsgBox("没有连接到相机！");
                 Thread zhenlv = new Thread(new ThreadStart(zhenlv_1));
                 zhenlv.IsBackground = true;
                 zhenlv.Start();
@@ -2618,7 +2620,7 @@ namespace WindowsFormsApplication1
                 }
                 else
                 {
-                    button31.Text = "输出取正";
+                    Lang.Set(button31, "输出取正");
                     shuchuqufan = "Reject";
                 }
                 // this.dataGridView1.DataSource = myjob1.myTable;//将List的数据绑定到DataGridView中
@@ -3231,7 +3233,7 @@ namespace WindowsFormsApplication1
                 case MyCamera.MV_E_NETER: errorMsg += " Network error "; break;
             }
 
-            MessageBox.Show(errorMsg, "PROMPT");
+            Lang.MsgBox(errorMsg, "PROMPT");
         }
         #endregion
         #region 判断黑白彩色
@@ -3313,6 +3315,16 @@ namespace WindowsFormsApplication1
         }
         private void Form1_Load(object sender, EventArgs e)
         {
+            // ch:v1.3.72 语言：Program 已按 code.ini [ui] language 初始化，这里同步语言下拉框并挂接主窗体，
+            //   Form1_Load 后续设置的动态文案均通过 Lang.Set/SetF/T 按当前语言输出
+            try
+            {
+                _suppressLanguageChange = true;
+                comboBox39.Text = Lang.CurrentCode;
+            }
+            catch { }
+            finally { _suppressLanguageChange = false; }
+            Lang.Attach(this);
             // ch:v1.3.71 授权判定统一收口到 EvaluateAuth：不再弹“未读到/读文件异常”等阻塞弹窗，
             //   开机 BIOS 时钟跑偏/授权文件暂时读不到时按“时间可疑/数据缺失”延后复判，不误判到期；
             //   真到期仍按原判定式处理并显示二维码解码界面
@@ -3349,7 +3361,7 @@ namespace WindowsFormsApplication1
                 checkedListBox1.SetItemChecked(7, false);
                 button2.Enabled = false;
                 button1.Enabled = false;
-                label12.Text = "加密中";
+                Lang.Set(label12, "加密中");
                 button5.Visible = true;
                 textBox4.Visible = true;
                 pictureBox1.Visible = true;
@@ -3516,7 +3528,7 @@ namespace WindowsFormsApplication1
             }
             if (manager1 == null)
             {
-                MessageBox.Show("方案未加载成功，无法运行检测！请先检查方案文件。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Lang.MsgBox("方案未加载成功，无法运行检测！请先检查方案文件。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             ResetMyJobOutputs(); // ch:运行前全量复位 IO 输出标志（参考正常版本，原只复位 myjob1）
@@ -3543,7 +3555,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                //   MessageBox.Show(ex.Message);
+                //   Lang.MsgBox(ex.Message);
             }
             try
 
@@ -3551,7 +3563,7 @@ namespace WindowsFormsApplication1
                 this.Invoke(new Action(() => {
                     // 更新UI操作
                     button1.BackColor = Color.Green;
-                    button1.Text = "运行中";
+                    Lang.Set(button1, "运行中");
                     button11.BackColor = Color.LightGreen;
                     bnClose.Enabled = false; // ch:运行期间禁止关闭设备，防与取图回调并发释放内存
                 }));
@@ -4279,7 +4291,7 @@ namespace WindowsFormsApplication1
                 this.Invoke(new Action(() => {
                     // 更新UI操作
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                    button11.BackColor = Color.Green;
                 }));
 
@@ -5844,59 +5856,59 @@ namespace WindowsFormsApplication1
                                 if (Volatile.Read(ref qiehuanzhong) == 1) return; // ch:P2 原子读（UI 线程，防陈旧值）
                                 if (myjob1.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[1] = "检测数:" + myjob1.sum.ToString();
-                                    listBox2.Items[2] = "OK数:" + myjob1.oksum.ToString();
-                                    listBox2.Items[3] = "NG数:" + (myjob1.sum - myjob1.oksum).ToString();
-                                    listBox2.Items[4] = "合格率:" + myjob1.rate.ToString("F3");
+                                    listBox2.Items[1] = Lang.T("检测数:") + myjob1.sum.ToString();
+                                    listBox2.Items[2] = Lang.T("OK数:") + myjob1.oksum.ToString();
+                                    listBox2.Items[3] = Lang.T("NG数:") + (myjob1.sum - myjob1.oksum).ToString();
+                                    listBox2.Items[4] = Lang.T("合格率:") + myjob1.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 1 && myjob2.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[7] = "检测数:" + myjob2.sum.ToString();
-                                    listBox2.Items[8] = "OK数:" + myjob2.oksum.ToString();
-                                    listBox2.Items[9] = "NG数:" + (myjob2.sum - myjob2.oksum).ToString();
-                                    listBox2.Items[10] = "合格率:" + myjob2.rate.ToString("F3");
+                                    listBox2.Items[7] = Lang.T("检测数:") + myjob2.sum.ToString();
+                                    listBox2.Items[8] = Lang.T("OK数:") + myjob2.oksum.ToString();
+                                    listBox2.Items[9] = Lang.T("NG数:") + (myjob2.sum - myjob2.oksum).ToString();
+                                    listBox2.Items[10] = Lang.T("合格率:") + myjob2.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 2 && myjob3.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[13] = "检测数:" + myjob3.sum.ToString();
-                                    listBox2.Items[14] = "OK数:" + myjob3.oksum.ToString();
-                                    listBox2.Items[15] = "NG数:" + (myjob3.sum - myjob3.oksum).ToString();
-                                    listBox2.Items[16] = "合格率:" + myjob3.rate.ToString("F3");
+                                    listBox2.Items[13] = Lang.T("检测数:") + myjob3.sum.ToString();
+                                    listBox2.Items[14] = Lang.T("OK数:") + myjob3.oksum.ToString();
+                                    listBox2.Items[15] = Lang.T("NG数:") + (myjob3.sum - myjob3.oksum).ToString();
+                                    listBox2.Items[16] = Lang.T("合格率:") + myjob3.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 3 && myjob4.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[19] = "检测数:" + myjob4.sum.ToString();
-                                    listBox2.Items[20] = "OK数:" + myjob4.oksum.ToString();
-                                    listBox2.Items[21] = "NG数:" + (myjob4.sum - myjob4.oksum).ToString();
-                                    listBox2.Items[22] = "合格率:" + myjob4.rate.ToString("F3");
+                                    listBox2.Items[19] = Lang.T("检测数:") + myjob4.sum.ToString();
+                                    listBox2.Items[20] = Lang.T("OK数:") + myjob4.oksum.ToString();
+                                    listBox2.Items[21] = Lang.T("NG数:") + (myjob4.sum - myjob4.oksum).ToString();
+                                    listBox2.Items[22] = Lang.T("合格率:") + myjob4.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 4 && myjob5.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[25] = "检测数:" + myjob5.sum.ToString();
-                                    listBox2.Items[26] = "OK数:" + myjob5.oksum.ToString();
-                                    listBox2.Items[27] = "NG数:" + (myjob5.sum - myjob5.oksum).ToString();
-                                    listBox2.Items[28] = "合格率:" + myjob5.rate.ToString("F3");
+                                    listBox2.Items[25] = Lang.T("检测数:") + myjob5.sum.ToString();
+                                    listBox2.Items[26] = Lang.T("OK数:") + myjob5.oksum.ToString();
+                                    listBox2.Items[27] = Lang.T("NG数:") + (myjob5.sum - myjob5.oksum).ToString();
+                                    listBox2.Items[28] = Lang.T("合格率:") + myjob5.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 5 && myjob6.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[31] = "检测数:" + myjob6.sum.ToString();
-                                    listBox2.Items[32] = "OK数:" + myjob6.oksum.ToString();
-                                    listBox2.Items[33] = "NG数:" + (myjob6.sum - myjob6.oksum).ToString();
-                                    listBox2.Items[34] = "合格率:" + myjob6.rate.ToString("F3");
+                                    listBox2.Items[31] = Lang.T("检测数:") + myjob6.sum.ToString();
+                                    listBox2.Items[32] = Lang.T("OK数:") + myjob6.oksum.ToString();
+                                    listBox2.Items[33] = Lang.T("NG数:") + (myjob6.sum - myjob6.oksum).ToString();
+                                    listBox2.Items[34] = Lang.T("合格率:") + myjob6.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 6 && myjob7.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[37] = "检测数:" + myjob7.sum.ToString();
-                                    listBox2.Items[38] = "OK数:" + myjob7.oksum.ToString();
-                                    listBox2.Items[39] = "NG数:" + (myjob7.sum - myjob7.oksum).ToString();
-                                    listBox2.Items[40] = "合格率:" + myjob7.rate.ToString("F3");
+                                    listBox2.Items[37] = Lang.T("检测数:") + myjob7.sum.ToString();
+                                    listBox2.Items[38] = Lang.T("OK数:") + myjob7.oksum.ToString();
+                                    listBox2.Items[39] = Lang.T("NG数:") + (myjob7.sum - myjob7.oksum).ToString();
+                                    listBox2.Items[40] = Lang.T("合格率:") + myjob7.rate.ToString("F3");
                                 }
                                 if (manager1.JobCount > 7 && myjob8.triggerMode != "连续运行")
                                 {
-                                    listBox2.Items[43] = "检测数:" + myjob8.sum.ToString();
-                                    listBox2.Items[44] = "OK数:" + myjob8.oksum.ToString();
-                                    listBox2.Items[45] = "NG数:" + (myjob8.sum - myjob8.oksum).ToString();
-                                    listBox2.Items[46] = "合格率:" + myjob8.rate.ToString("F3");
+                                    listBox2.Items[43] = Lang.T("检测数:") + myjob8.sum.ToString();
+                                    listBox2.Items[44] = Lang.T("OK数:") + myjob8.oksum.ToString();
+                                    listBox2.Items[45] = Lang.T("NG数:") + (myjob8.sum - myjob8.oksum).ToString();
+                                    listBox2.Items[46] = Lang.T("合格率:") + myjob8.rate.ToString("F3");
                                 }
                             }
                             catch (Exception ex) { MsgErroeLog.WriteLog("异常:" + ex.Message); }
@@ -5960,11 +5972,11 @@ namespace WindowsFormsApplication1
                                 label121.Text = GetLostFrame(7);
                                 label138.Text = (m_nFrames[7] - myjob8.sum).ToString();
                             }
-                            label74.Text = cameraState;
-                            label77.Text = daoqi;
+                            Lang.Set(label74, cameraState);
+                            Lang.Set(label77, daoqi);
                             try
                             {
-                                label14.Text = frm3.monitor;
+                                Lang.Set(label14, frm3.monitor);
                                 label15.Text = myjob1.runtime.ToString("F2");
                                 label24.Text = myjob2.runtime.ToString("F2");
                                 label31.Text = myjob3.runtime.ToString("F2");
@@ -6614,7 +6626,7 @@ namespace WindowsFormsApplication1
                 // ch:R41 卡死退出给操作员明确提示：本次未强制释放，GigE/调试会话可能残留到下次启动
                 try
                 {
-                    MessageBox.Show("检测线程未在限定时间内排空，本次未做强制释放。\r\n若稍后重新打开软件或相机提示「无权限(0x80000203)/设备被占用」，请等待约 10~30 秒后重试，必要时重启电脑。", "退出提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(Lang.T("检测线程未在限定时间内排空，本次未做强制释放。\r\n若稍后重新打开软件或相机提示「无权限(0x80000203)/设备被占用」，请等待约 10~30 秒后重试，必要时重启电脑。"), "退出提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 catch { }
             }
@@ -6670,7 +6682,7 @@ namespace WindowsFormsApplication1
         private void Form1_FormClosing(object sender, FormClosingEventArgs e)
         {
 
-            if (MessageBox.Show("将要关闭检测，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
+            if (Lang.MsgBox("将要关闭检测，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
             {
                 MsgErroeLog.WriteLog("软件关闭");
                 closing = true; // ch:通知后台监控线程退出
@@ -6789,7 +6801,7 @@ namespace WindowsFormsApplication1
             //    }
             //}
             //catch (Exception ex)
-            //{ MessageBox.Show(ex.Message); }; 
+            //{ Lang.MsgBox(ex.Message); }; 
         }
 
 
@@ -6956,11 +6968,11 @@ namespace WindowsFormsApplication1
                 Invoke(new Action<int>(AddCameraStatsHeaderToListBox), camIndex);
                 return;
             }
-            listBox2.Items.Add("产品类型:相机" + camIndex);
-            listBox2.Items.Add("检测数:");
-            listBox2.Items.Add("OK数:");
-            listBox2.Items.Add("NG数:");
-            listBox2.Items.Add("合格率:");
+            listBox2.Items.Add(Lang.F("产品类型:相机{0}", camIndex));
+            listBox2.Items.Add(Lang.T("检测数:"));
+            listBox2.Items.Add(Lang.T("OK数:"));
+            listBox2.Items.Add(Lang.T("NG数:"));
+            listBox2.Items.Add(Lang.T("合格率:"));
             listBox2.Items.Add("~~~~~~~~~");
         }
 
@@ -7541,13 +7553,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox1.Text == "连续运行")
+                    if (Lang.ComboValue(comboBox1) == "连续运行")
                     {
                         if (m_MyCamera[0] != null) m_MyCamera[0].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger1.Enabled = false;
                         bnTriggerExec1.Enabled = false;
                     }
-                    else if (comboBox1.Text == "触发拍照" || comboBox1.Text == "通讯触发")
+                    else if (Lang.ComboValue(comboBox1) == "触发拍照" || Lang.ComboValue(comboBox1) == "通讯触发")
                     {
 
                         if (m_MyCamera[0] != null) m_MyCamera[0].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -7558,7 +7570,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger1.Checked || comboBox1.Text == "通讯触发")
+                        if (cbSoftTrigger1.Checked || Lang.ComboValue(comboBox1) == "通讯触发")
                         {
                             if (m_MyCamera[0] != null) m_MyCamera[0].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing1)
@@ -7578,7 +7590,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换1");
                 }
-                myjob1.triggerMode = comboBox1.Text;
+                myjob1.triggerMode = Lang.ComboValue(comboBox1);
             }
         }
         private void RecvInfo(string str)
@@ -8540,7 +8552,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox4.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -8578,7 +8590,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)list.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                 }
                 else
                 {
@@ -8806,7 +8818,7 @@ namespace WindowsFormsApplication1
             //    }
             //}
             //catch (Exception ex)
-            //{ MessageBox.Show(ex.Message); }; 
+            //{ Lang.MsgBox(ex.Message); }; 
         }
 
         private void 保存ToolStripMenuItem_Click(object sender, EventArgs e)
@@ -8822,7 +8834,7 @@ namespace WindowsFormsApplication1
                     if (!WaitDetectDrain(3000))
                     {
                         MsgErroeLog.WriteLog("P1-06 保存：检测排空超时(3000ms)，已中止保存（不序列化活动方案，请稍后重试或重启软件）");
-                        MessageBox.Show("检测线程未排空，保存已中止。请稍后重试或重启软件。", "保存中止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Lang.MsgBox("检测线程未排空，保存已中止。请稍后重试或重启软件。", "保存中止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         保存ToolStripMenuItem.Enabled = true;
                         return;
                     }
@@ -8831,7 +8843,7 @@ namespace WindowsFormsApplication1
                 //   直写目标时序列化中途抛异常（如 VisionPro 报已释放的 CogImage8Grey）会把好方案截断成残文件。
                 AtomicFileSave.Write(path_1, tmp => CogSerializer.SaveObjectToFile(manager1, tmp));
                 保存ToolStripMenuItem.Enabled = true;
-                MessageBox.Show("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
+                Lang.MsgBox("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
             }
             catch (Exception ex)
             {
@@ -8844,7 +8856,7 @@ namespace WindowsFormsApplication1
                 MsgErroeLog.WriteLog("保存方案失败"
                     + (lost ? "（原方案需按提示用 .bak 恢复）" : deadImage ? "（方案中仍有已释放的图像引用）" : "")
                     + ": " + ex.Message);
-                MessageBox.Show(lost
+                Lang.MsgBox(lost
                     ? "保存方案失败！落位异常，请按消息中的 .bak 备份核对并恢复原方案：\r\n" + ex.Message
                     : deadImage
                         ? "保存方案失败！原方案文件未被改动。\r\n方案中仍有已释放的图像引用（多为模板训练图或工具运行图），请重新训练相关模板后立即保存。\r\n" + ex.Message
@@ -8948,7 +8960,7 @@ namespace WindowsFormsApplication1
                 this.Invoke(new Action(() => {
                     // 更新UI操作
                     button11.BackColor = Color.Green;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                     button1.BackColor = Color.LightGreen;
                 }));
 
@@ -8982,7 +8994,7 @@ namespace WindowsFormsApplication1
                 this.Invoke(new Action(() => {
                     // 更新UI操作
                     button11.BackColor = Color.Green;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                     button1.BackColor = Color.LightGreen;
                 }));
 
@@ -9018,7 +9030,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9053,7 +9065,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9088,7 +9100,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9123,7 +9135,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9158,7 +9170,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9193,7 +9205,7 @@ namespace WindowsFormsApplication1
                     // 更新UI操作
                     button11.BackColor = Color.Green;
                     button1.BackColor = Color.LightGreen;
-                    button1.Text = "运行";
+                    Lang.Set(button1, "运行");
                 }));
 
 
@@ -9692,20 +9704,20 @@ namespace WindowsFormsApplication1
                 if (!AuthClockGuard.SystemDateLooksSane(nowOa))
                 {
                     MsgErroeLog.WriteLog("解码:系统日期异常 now=" + AuthClockGuard.DateText(nowOa));
-                    MessageBox.Show("系统日期异常（" + AuthClockGuard.DateText(nowOa) + "），请先校准系统时间后再解码。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(Lang.F("系统日期异常（{0}），请先校准系统时间后再解码。", AuthClockGuard.DateText(nowOa)), "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 int expiryOa;
                 if (!TryParseAuthCodeDate(input, out expiryOa))
                 {
                     MsgErroeLog.WriteLog("解码:授权串格式错误 len=" + input.Length);
-                    MessageBox.Show("授权串格式错误，请核对后重试。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("授权串格式错误，请核对后重试。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 if (expiryOa <= nowOa)
                 {
                     MsgErroeLog.WriteLog("解码:授权串已过期 expiry=" + AuthClockGuard.DateText(expiryOa) + " now=" + AuthClockGuard.DateText(nowOa));
-                    MessageBox.Show("该授权串已过期（到期日 " + AuthClockGuard.DateText(expiryOa) + "），请更换新的授权串。", "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(Lang.F("该授权串已过期（到期日 {0}），请更换新的授权串。", AuthClockGuard.DateText(expiryOa)), "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -9736,7 +9748,8 @@ namespace WindowsFormsApplication1
                         catch (Exception ex2)
                         {
                             MsgErroeLog.WriteLog("解码:写授权文件失败 path=" + authPath + " err=" + ex.Message + " 回退失败:" + ex2.Message);
-                            MessageBox.Show("解码失败：无法写入授权文件。\r\n" + authPath + "\r\n请以管理员身份运行软件后重试。\r\n\r\n" + ex.Message,
+                            Lang.MsgBox(Lang.T("解码失败：无法写入授权文件。") + "\r\n" + authPath + "\r\n"
+                                + Lang.T("请以管理员身份运行软件后重试。") + "\r\n\r\n" + ex.Message,
                                 "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                             return;
                         }
@@ -9754,18 +9767,19 @@ namespace WindowsFormsApplication1
                     catch (Exception ex)
                     {
                         MsgErroeLog.WriteLog("解码:写code.ini失败:" + ex.Message);
-                        MessageBox.Show("解码失败：无法写入 code.ini。\r\n" + ex.Message + "\r\n请以管理员身份运行软件后重试。",
+                        Lang.MsgBox(Lang.T("解码失败：无法写入 code.ini。") + "\r\n" + ex.Message + "\r\n"
+                            + Lang.T("请以管理员身份运行软件后重试。"),
                             "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
                 }
                 MsgErroeLog.WriteLog("解码成功 expiry=" + AuthClockGuard.DateText(expiryOa) + (wroteFallback ? " (回退授权文件)" : ""));
-                MessageBox.Show("解码结束，请重启软件!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Lang.MsgBox("解码结束，请重启软件!", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MsgErroeLog.WriteLog("解码异常:" + ex);
-                MessageBox.Show("解码失败：" + ex.Message, "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Lang.MsgBox("解码失败：" + ex.Message, "解码失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
         CogRectangleAffine cra;
@@ -9808,7 +9822,7 @@ namespace WindowsFormsApplication1
                 if (!WaitDetectDrain(3000))
                 {
                     MsgErroeLog.WriteLog("P1-06 另存为：检测排空超时(3000ms)，已中止保存（不序列化活动方案，请稍后重试或重启软件）");
-                    MessageBox.Show("检测线程未排空，保存已中止。请稍后重试或重启软件。", "保存中止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("检测线程未排空，保存已中止。请稍后重试或重启软件。", "保存中止", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
@@ -9839,13 +9853,13 @@ namespace WindowsFormsApplication1
                 bool lost = ex is AtomicFileSave.IntegrityLostException;
                 string backupPath = AtomicFileSave.BackupPathFor(path_1);
                 MsgErroeLog.WriteLog("另存为失败" + (lost ? "（原方案需按提示用 .bak 恢复）" : "") + ": " + ex.Message);
-                MessageBox.Show(lost
+                Lang.MsgBox(lost
                     ? "另存为失败！落位异常，请按消息中的 .bak 备份核对并恢复：\r\n" + ex.Message
                     : "另存为失败！目标文件未被改动" + (System.IO.File.Exists(backupPath) ? "，上一版备份在：" + backupPath : "") + "。\r\n" + ex.Message,
                     "另存为");
                 return;
             }
-            MessageBox.Show("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
+            Lang.MsgBox("保存方案成功!" + (yunxing ? "（已停止运行，请重新开始检测）" : ""));
         }
 
         private void 打开ToolStripMenuItem_Click(object sender, EventArgs e)
@@ -10038,7 +10052,7 @@ namespace WindowsFormsApplication1
                                     try
                                     {
                                         this.BeginInvoke(new Action(() =>
-                                            MessageBox.Show("检测线程卡死，方案切换已中止（当前方案未变）。检测恢复后将自动重试。", "方案切换中止", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                                            Lang.MsgBox("检测线程卡死，方案切换已中止（当前方案未变）。检测恢复后将自动重试。", "方案切换中止", MessageBoxButtons.OK, MessageBoxIcon.Error)
                                         ));
                                     }
                                     catch { }
@@ -10083,13 +10097,13 @@ namespace WindowsFormsApplication1
                         {
                             // ch:R41 N3 同前：损坏标记同样封送 UI 线程（拼接读+写都在 UI 线程内完成，避免跨线程读旧值）
                             if (label75.InvokeRequired)
-                                label75.BeginInvoke(new Action(() => { label75.Text = label75.Text + "方案已损坏"; }));
+                                label75.BeginInvoke(new Action(() => { label75.Text = label75.Text + Lang.T("方案已损坏"); }));
                             else
-                                label75.Text = label75.Text + "方案已损坏";
+                                label75.Text = label75.Text + Lang.T("方案已损坏");
                             MsgErroeLog.WriteLog(ex.Message + "加载方案失败");
                             manager1 = null;
                             this.BeginInvoke(new Action(() =>
-                                MessageBox.Show("方案文件加载失败，请检查方案路径配置：" + ex.Message, "方案加载失败", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                                Lang.MsgBox("方案文件加载失败，请检查方案路径配置：" + ex.Message, "方案加载失败", MessageBoxButtons.OK, MessageBoxIcon.Error)
                             ));
                         }
                         bool jobLoadFailed = false;
@@ -10428,7 +10442,8 @@ namespace WindowsFormsApplication1
                             try
                             {
                                 this.BeginInvoke(new Action(() =>
-                                    MessageBox.Show("方案装载失败，本次切换已中止，相机任务已清空。\r\n请检查方案文件后重新切换。\r\n\r\n" + jobLoadError,
+                                    Lang.MsgBox(Lang.T("方案装载失败，本次切换已中止，相机任务已清空。") + "\r\n"
+                    + Lang.T("请检查方案文件后重新切换。") + "\r\n\r\n" + jobLoadError,
                                         "方案装载失败", MessageBoxButtons.OK, MessageBoxIcon.Error)));
                             }
                             catch { }
@@ -10471,7 +10486,7 @@ namespace WindowsFormsApplication1
                         //  Frm2.Close();
                         //CogFrameGrabberGigEs mf2 = new CogFrameGrabberGigEs();//获取已连接相机列表
                         // if (mf2.Count == 0)
-                        //    MessageBox.Show("没有连接到相机！");
+                        //    Lang.MsgBox("没有连接到相机！");
                         // ch:R43 P1-2 打开设备/下发参数/启动运行整段都操作 WinForms 控件与相机状态，统一封送 UI 线程执行
                         this.Invoke(new Action(() =>
                         {
@@ -11143,7 +11158,7 @@ namespace WindowsFormsApplication1
                                         openFailSummary += "相机" + (int.Parse(nnn) + 1) + "、";
                                     }
                                     else
-                                        MessageBox.Show("相机" + (int.Parse(nnn) + 1) + "打开失败: Error =80000203\r\n" +
+                                        Lang.MsgBox("相机" + (int.Parse(nnn) + 1) + "打开失败: Error =80000203\r\n" +
                                             "可能原因：\r\n1) 相机IP与电脑网卡不在同一网段（请为网卡添加相机网段的IP，或用MVS将相机IP改为与电脑同网段）；\r\n" +
                                             "2) 相机被其他程序占用（请关闭海康MVS客户端、Vision Studio等）；\r\n" +
                                             "3) 上次程序异常退出后 GigE 会话残留，约需60秒释放，请稍候重试。",
@@ -11271,7 +11286,7 @@ namespace WindowsFormsApplication1
             {
                 string failMsg = openFailSummary.TrimEnd('、');
                 openFailSummary = "";
-                MessageBox.Show("以下相机打开失败（0x80000203）：" + failMsg +
+                Lang.MsgBox("以下相机打开失败（0x80000203）：" + failMsg +
                     "\r\n可能原因：\r\n1) 相机IP与电脑网卡不在同一网段（请为网卡添加相机网段的IP，或用MVS将相机IP改为与电脑同网段）；\r\n" +
                     "2) 相机被其他程序占用（请关闭海康MVS客户端、Vision Studio等）；\r\n" +
                     "3) 上次程序异常退出后 GigE 会话残留，约需60秒释放（请等待1分钟后点击\"打开相机\"重试）。",
@@ -11589,7 +11604,7 @@ namespace WindowsFormsApplication1
         {
             if (m_MyCamera[idx] == null)
             {
-                MessageBox.Show("相机" + (idx + 1) + "未打开，请先打开相机", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Lang.MsgBox("相机" + (idx + 1) + "未打开，请先打开相机", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             lock (_cameraLocks[idx]) // ch:P3-⑧ 按相机独立锁
@@ -11598,14 +11613,14 @@ namespace WindowsFormsApplication1
                 {
                     if (!m_MyCamera[idx].MV_CC_IsDeviceConnected_NET())
                     {
-                        MessageBox.Show("相机" + (idx + 1) + "未连接（网络断开），无法开始采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Lang.MsgBox("相机" + (idx + 1) + "未连接（网络断开），无法开始采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return false;
                     }
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog("相机" + (idx + 1) + "连接检查异常:" + ex.Message);
-                    MessageBox.Show("相机" + (idx + 1) + "连接检查失败，无法开始采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("相机" + (idx + 1) + "连接检查失败，无法开始采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
             }
@@ -12630,14 +12645,14 @@ namespace WindowsFormsApplication1
                     if (!string.IsNullOrEmpty(text))
                         text = FormatModbusOverlayOut(text, cam);
                     if (string.IsNullOrEmpty(text))
-                        text = "相机" + cam + " 待机";
+                        text = Lang.F("相机{0} 待机", cam);
 
                     // ch:R35 第二行=实时帧率(1000ms 窗/500ms 滑动)；仅当 采集≠检测 时括号标采集率，
                     //   让客户一眼分辨「相机/触发没出够帧」与「我们处理不过来在丢帧」
                     int fpsShow = _overlayFpsProc[cam - 1];
-                    string fpsLine = "帧率 " + fpsShow + " fps";
+                    string fpsLine = Lang.F("帧率 {0} fps", fpsShow);
                     if (_overlayFpsArr[cam - 1] - fpsShow >= 1)
-                        fpsLine += "（采" + _overlayFpsArr[cam - 1] + "）";
+                        fpsLine += Lang.F("（采{0}）", _overlayFpsArr[cam - 1]);
                     // ch:v1.3.65 P1 只在内容/布局真正变化时动控件：原实现每 500ms 对 8 个 Label 固定
                     //   SetText/SetSize/BringToFront/Invalidate（透明 Label 还会连带父窗口重绘），
                     //   在相机多、覆盖层激活时是持续的 UI 固定开销。
@@ -14381,7 +14396,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger1.Checked || comboBox1.Text == "通讯触发")
+                if (cbSoftTrigger1.Checked || Lang.ComboValue(comboBox1) == "通讯触发")
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[0] != null) m_MyCamera[0].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -14432,7 +14447,7 @@ namespace WindowsFormsApplication1
         {
             if (m_MyCamera[idx] == null)
             {
-                MessageBox.Show("相机" + (idx + 1) + "未打开，无法触发", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Lang.MsgBox("相机" + (idx + 1) + "未打开，无法触发", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             bool grabbing = false;
@@ -14449,16 +14464,16 @@ namespace WindowsFormsApplication1
             }
             if (!grabbing)
             {
-                MessageBox.Show("相机" + (idx + 1) + "未开始采集，请先启动采集再触发", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Lang.MsgBox("相机" + (idx + 1) + "未开始采集，请先启动采集再触发", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             int nRet = TriggerSoftwareSafe(idx); // ch:R43 P0-1 与其他触发入口共用持锁封装，防与后台重连并发
             if (nRet != MyCamera.MV_OK)
             {
                 if (nRet == MyCamera.MV_E_ACCESS_DENIED)
-                    MessageBox.Show("相机" + (idx + 1) + "触发失败(0x80000203 无权限)：相机被其他程序或残留会话占用，请重启软件并确认无其他软件占用相机", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("相机" + (idx + 1) + "触发失败(0x80000203 无权限)：相机被其他程序或残留会话占用，请重启软件并确认无其他软件占用相机", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else if (nRet == MyCamera.MV_E_CALLORDER)
-                    MessageBox.Show("相机" + (idx + 1) + "触发失败：相机未处于触发模式或未在采集中，请先开启软触发并启动采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("相机" + (idx + 1) + "触发失败：相机未处于触发模式或未在采集中，请先开启软触发并启动采集", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 else
                     ShowErrorMsg("相机" + (idx + 1) + "触发失败", nRet);
                 MsgErroeLog.WriteLog("相机" + (idx + 1) + "触发失败:" + nRet);
@@ -14498,15 +14513,16 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera", "tongji", "存图限制");
             else
                 canshuIni.WriteString("camera", "tongji", "存图释放");
-            canshuIni.WriteString("camera1", "en", button18.Text);
-            canshuIni.WriteString("camera", "qufan", button31.Text);
-            canshuIni.WriteString("camera2", "en", button19.Text);
-            canshuIni.WriteString("camera3", "en", button34.Text);
-            canshuIni.WriteString("camera4", "en", button33.Text);
-            canshuIni.WriteString("camera5", "en", button30.Text);
-            canshuIni.WriteString("camera6", "en", button29.Text);
-            canshuIni.WriteString("camera7", "en", button28.Text);
-            canshuIni.WriteString("camera8", "en", button21.Text);
+            // ch:v1.3.72 配置必须写中文逻辑值，不能写界面显示文本（英文模式下按钮文字已翻译）
+            canshuIni.WriteString("camera1", "en", Lang.Is(button18, "1使用中") ? "1使用中" : "1屏蔽中");
+            canshuIni.WriteString("camera", "qufan", Lang.Is(button31, "输出取反") ? "输出取反" : "输出取正");
+            canshuIni.WriteString("camera2", "en", Lang.Is(button19, "2使用中") ? "2使用中" : "2屏蔽中");
+            canshuIni.WriteString("camera3", "en", Lang.Is(button34, "3使用中") ? "3使用中" : "3屏蔽中");
+            canshuIni.WriteString("camera4", "en", Lang.Is(button33, "4使用中") ? "4使用中" : "4屏蔽中");
+            canshuIni.WriteString("camera5", "en", Lang.Is(button30, "5使用中") ? "5使用中" : "5屏蔽中");
+            canshuIni.WriteString("camera6", "en", Lang.Is(button29, "6使用中") ? "6使用中" : "6屏蔽中");
+            canshuIni.WriteString("camera7", "en", Lang.Is(button28, "7使用中") ? "7使用中" : "7屏蔽中");
+            canshuIni.WriteString("camera8", "en", Lang.Is(button21, "8使用中") ? "8使用中" : "8屏蔽中");
             canshuIni.WriteString("camera", "yanshi", numericUpDown1.Value.ToString());
             canshuIni.WriteString("cuntu", "zhangshu", numericUpDown4.Value.ToString());
             if (checkBox3.CheckState == CheckState.Checked)
@@ -14574,7 +14590,7 @@ namespace WindowsFormsApplication1
             else
                 canshuIni.WriteString("camera8", "serial", "false");
             canshuIni.WriteString("path", "path_1", path_1);
-            canshuIni.WriteString("camera1", "triggermode", comboBox1.Text);
+            canshuIni.WriteString("camera1", "triggermode", Lang.ComboValue(comboBox1));
             canshuIni.WriteString("camera1", "exposure", tbExposure1.Text);
             canshuIni.WriteString("camera1", "gain", NormalizeCameraNumberForSave(tbGain1.Text));
             canshuIni.WriteString("camera1", "rate", tbFrameRate1.Text);
@@ -14606,7 +14622,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera1", "2", "true");
             else
                 canshuIni.WriteString("camera1", "2", "false");
-            canshuIni.WriteString("camera2", "triggermode", comboBox4.Text);
+            canshuIni.WriteString("camera2", "triggermode", Lang.ComboValue(comboBox4));
             canshuIni.WriteString("camera2", "exposure", tbExposure2.Text);
             canshuIni.WriteString("camera2", "gain", NormalizeCameraNumberForSave(tbGain2.Text));
             canshuIni.WriteString("camera2", "rate", tbFrameRate2.Text);
@@ -14619,7 +14635,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera2", "modbustcp", "true");
             else
                 canshuIni.WriteString("camera2", "modbustcp", "false");
-            canshuIni.WriteString("camera3", "triggermode", comboBox5.Text);
+            canshuIni.WriteString("camera3", "triggermode", Lang.ComboValue(comboBox5));
             canshuIni.WriteString("camera3", "exposure", tbExposure3.Text);
             canshuIni.WriteString("camera3", "gain", NormalizeCameraNumberForSave(tbGain3.Text));
             canshuIni.WriteString("camera3", "rate", tbFrameRate3.Text);
@@ -14632,7 +14648,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera3", "modbustcp", "true");
             else
                 canshuIni.WriteString("camera3", "modbustcp", "false");
-            canshuIni.WriteString("camera4", "triggermode", comboBox8.Text);
+            canshuIni.WriteString("camera4", "triggermode", Lang.ComboValue(comboBox8));
             canshuIni.WriteString("camera4", "exposure", tbExposure4.Text);
             canshuIni.WriteString("camera4", "gain", NormalizeCameraNumberForSave(tbGain4.Text));
             canshuIni.WriteString("camera4", "rate", tbFrameRate4.Text);
@@ -14715,7 +14731,7 @@ namespace WindowsFormsApplication1
             else
                 canshuIni.WriteString("camera8", "biaoge", "false");
 
-            canshuIni.WriteString("camera5", "triggermode", comboBox25.Text);
+            canshuIni.WriteString("camera5", "triggermode", Lang.ComboValue(comboBox25));
             canshuIni.WriteString("camera5", "exposure", tbExposure5.Text);
             canshuIni.WriteString("camera5", "gain", NormalizeCameraNumberForSave(tbGain5.Text));
             canshuIni.WriteString("camera5", "rate", tbFrameRate5.Text);
@@ -14728,7 +14744,7 @@ namespace WindowsFormsApplication1
             else
                 canshuIni.WriteString("camera5", "modbustcp", "false");
 
-            canshuIni.WriteString("camera6", "triggermode", comboBox28.Text);
+            canshuIni.WriteString("camera6", "triggermode", Lang.ComboValue(comboBox28));
             canshuIni.WriteString("camera6", "exposure", tbExposure6.Text);
             canshuIni.WriteString("camera6", "gain", NormalizeCameraNumberForSave(tbGain6.Text));
             canshuIni.WriteString("camera6", "rate", tbFrameRate6.Text);
@@ -14742,7 +14758,7 @@ namespace WindowsFormsApplication1
                 canshuIni.WriteString("camera6", "modbustcp", "false");
 
 
-            canshuIni.WriteString("camera7", "triggermode", comboBox31.Text);
+            canshuIni.WriteString("camera7", "triggermode", Lang.ComboValue(comboBox31));
             canshuIni.WriteString("camera7", "exposure", tbExposure7.Text);
             canshuIni.WriteString("camera7", "gain", NormalizeCameraNumberForSave(tbGain7.Text));
             canshuIni.WriteString("camera7", "rate", tbFrameRate7.Text);
@@ -14755,7 +14771,7 @@ namespace WindowsFormsApplication1
             else
                 canshuIni.WriteString("camera7", "modbustcp", "false");
 
-            canshuIni.WriteString("camera8", "triggermode", comboBox34.Text);
+            canshuIni.WriteString("camera8", "triggermode", Lang.ComboValue(comboBox34));
             canshuIni.WriteString("camera8", "exposure", tbExposure8.Text);
             canshuIni.WriteString("camera8", "gain", NormalizeCameraNumberForSave(tbGain8.Text));
             // ch:v1.3.67 取证：保存后立刻回读同一文件，确认“点保存后文件里到底是什么”
@@ -14941,7 +14957,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox5.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -14974,13 +14990,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox4.Text == "连续运行")
+                    if (Lang.ComboValue(comboBox4) == "连续运行")
                     {
                         if (m_MyCamera[1] != null) m_MyCamera[1].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger2.Enabled = false;
                         bnTriggerExec2.Enabled = false;
                     }
-                    else if (comboBox4.Text == "触发拍照" || comboBox4.Text == "通讯触发")
+                    else if (Lang.ComboValue(comboBox4) == "触发拍照" || Lang.ComboValue(comboBox4) == "通讯触发")
                     {
 
                         if (m_MyCamera[1] != null) m_MyCamera[1].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -14991,7 +15007,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger2.Checked || comboBox4.Text == "通讯触发")
+                        if (cbSoftTrigger2.Checked || Lang.ComboValue(comboBox4) == "通讯触发")
                         {
                             if (m_MyCamera[1] != null) m_MyCamera[1].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing2)
@@ -15011,7 +15027,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换2");
                 }
-                myjob2.triggerMode = comboBox4.Text;
+                myjob2.triggerMode = Lang.ComboValue(comboBox4);
             }
         }
 
@@ -15203,7 +15219,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger2.Checked || comboBox4.Text == "通讯触发")
+                if (cbSoftTrigger2.Checked || Lang.ComboValue(comboBox4) == "通讯触发")
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[1] != null) m_MyCamera[1].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -15296,7 +15312,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox8.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -15321,7 +15337,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox9.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -15381,13 +15397,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox5.Text == "连续运行")
+                    if (Lang.ComboValue(comboBox5) == "连续运行")
                     {
                         if (m_MyCamera[2] != null) m_MyCamera[2].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger3.Enabled = false;
                         bnTriggerExec3.Enabled = false;
                     }
-                    else if (comboBox5.Text == "触发拍照" || comboBox5.Text == "通讯触发")
+                    else if (Lang.ComboValue(comboBox5) == "触发拍照" || Lang.ComboValue(comboBox5) == "通讯触发")
                     {
 
                         if (m_MyCamera[2] != null) m_MyCamera[2].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -15398,7 +15414,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger3.Checked || comboBox5.Text == "通讯触发")
+                        if (cbSoftTrigger3.Checked || Lang.ComboValue(comboBox5) == "通讯触发")
                         {
                             if (m_MyCamera[2] != null) m_MyCamera[2].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing3)
@@ -15418,7 +15434,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换3");
                 }
-                myjob3.triggerMode = comboBox5.Text;
+                myjob3.triggerMode = Lang.ComboValue(comboBox5);
             }
         }
 
@@ -15428,13 +15444,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox8.Text.Contains("连续运行"))
+                    if (Lang.ComboValue(comboBox8).Contains("连续运行"))
                     {
                         if (m_MyCamera[3] != null) m_MyCamera[3].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger4.Enabled = false;
                         bnTriggerExec4.Enabled = false;
                     }
-                    else if (comboBox8.Text.Contains("触发拍照") || comboBox8.Text.Contains("通讯触发"))
+                    else if (Lang.ComboValue(comboBox8).Contains("触发拍照") || Lang.ComboValue(comboBox8).Contains("通讯触发"))
                     {
 
                         if (m_MyCamera[3] != null) m_MyCamera[3].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -15445,7 +15461,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger4.Checked || comboBox8.Text.Contains("通讯触发"))
+                        if (cbSoftTrigger4.Checked || Lang.ComboValue(comboBox8).Contains("通讯触发"))
                         {
                             if (m_MyCamera[3] != null) m_MyCamera[3].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing4)
@@ -15465,7 +15481,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换4");
                 }
-                myjob4.triggerMode = comboBox8.Text;
+                myjob4.triggerMode = Lang.ComboValue(comboBox8);
             }
         }
 
@@ -15780,7 +15796,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger3.Checked || comboBox5.Text.Contains("通讯触发"))
+                if (cbSoftTrigger3.Checked || Lang.ComboValue(comboBox5).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[2] != null) m_MyCamera[2].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -15802,7 +15818,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger4.Checked || comboBox8.Text.Contains("通讯触发"))
+                if (cbSoftTrigger4.Checked || Lang.ComboValue(comboBox8).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[3] != null) m_MyCamera[3].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -15965,15 +15981,15 @@ namespace WindowsFormsApplication1
 
         private void button12_Click_1(object sender, EventArgs e)
         {
-            if (button12.Text == "显示")
+            if (Lang.Is(button12, "显示"))
             {
                 tabControl1.Visible = true;
-                button12.Text = "隐藏";
+                Lang.Set(button12, "隐藏");
             }
-            else if (button12.Text == "隐藏")
+            else if (Lang.Is(button12, "隐藏"))
             {
                 tabControl1.Visible = false;
-                button12.Text = "显示";
+                Lang.Set(button12, "显示");
             }
         }
 
@@ -16105,7 +16121,7 @@ namespace WindowsFormsApplication1
             Button[] buttons = { button18, button19, button34, button33, button30, button29, button28, button21 };
             for (int i = 0; i < buttons.Length; i++)
             {
-                buttons[i].Text = enabled[i] ? (i + 1) + "使用中" : (i + 1) + "屏蔽中";
+                Lang.SetF(buttons[i], enabled[i] ? "{0}使用中" : "{0}屏蔽中", i + 1);
                 buttons[i].Visible = false;
             }
         }
@@ -16410,80 +16426,80 @@ namespace WindowsFormsApplication1
 
         private void button6_Click_3(object sender, EventArgs e)
         {
-            if (button6.Text == "顶" && listBox4.Visible == true)
+            if (Lang.Is(button6, "顶") && listBox4.Visible == true)
             {
                 if (yunxing == false && listBox4.Items.Count > 0)
                 {
                     listBox4.SelectedIndex = 0;
-                    button6.Text = "底";
+                    Lang.Set(button6, "底");
                 }
             }
-            else if (button6.Text == "底" && listBox4.Visible == true)
+            else if (Lang.Is(button6, "底") && listBox4.Visible == true)
             {
                 if (yunxing == false && listBox4.Items.Count > 0)
                 {
                     listBox4.SelectedIndex = listBox4.Items.Count - 1;
-                    button6.Text = "顶";
+                    Lang.Set(button6, "顶");
                 }
             }
         }
 
         private void button14_Click_1(object sender, EventArgs e)
         {
-            if (button14.Text == "顶" && listBox5.Visible == true)
+            if (Lang.Is(button14, "顶") && listBox5.Visible == true)
             {
                 if (yunxing == false && listBox5.Items.Count > 0)
                 {
                     listBox5.SelectedIndex = 0;
-                    button15.Text = "底";
+                    Lang.Set(button15, "底");
                 }
             }
-            else if (button14.Text == "底" && listBox5.Visible == true)
+            else if (Lang.Is(button14, "底") && listBox5.Visible == true)
             {
                 if (yunxing == false && listBox5.Items.Count > 0)
                 {
                     listBox5.SelectedIndex = listBox5.Items.Count - 1;
-                    button14.Text = "顶";
+                    Lang.Set(button14, "顶");
                 }
             }
         }
 
         private void button15_Click_1(object sender, EventArgs e)
         {
-            if (button15.Text == "顶" && listBox8.Visible == true)
+            if (Lang.Is(button15, "顶") && listBox8.Visible == true)
             {
                 if (yunxing == false && listBox8.Items.Count > 0)
                 {
                     listBox8.SelectedIndex = 0;
-                    button15.Text = "底";
+                    Lang.Set(button15, "底");
                 }
             }
-            else if (button15.Text == "底" && listBox8.Visible == true)
+            else if (Lang.Is(button15, "底") && listBox8.Visible == true)
             {
                 if (yunxing == false && listBox8.Items.Count > 0)
                 {
                     listBox8.SelectedIndex = listBox8.Items.Count - 1;
-                    button15.Text = "顶";
+                    Lang.Set(button15, "顶");
                 }
             }
         }
 
         private void button16_Click_1(object sender, EventArgs e)
         {
-            if (button16.Text == "顶" && listBox9.Visible == true)
+            if (Lang.Is(button16, "顶") && listBox9.Visible == true)
             {
                 if (yunxing == false && listBox9.Items.Count > 0)
                 {
                     listBox9.SelectedIndex = 0;
-                    button16.Text = "底";
+                    Lang.Set(button16, "底");
                 }
             }
-            else if (button16.Text == "底" && listBox9.Visible == true)
+            else if (Lang.Is(button16, "底") && listBox9.Visible == true)
             {
                 if (yunxing == false && listBox9.Items.Count > 0)
                 {
                     listBox9.SelectedIndex = listBox9.Items.Count - 1;
-                    button16.Text = "顶";
+                    Lang.Set(button16, "顶");
                 }
             }
         }
@@ -16499,104 +16515,104 @@ namespace WindowsFormsApplication1
                 camera_sum = 0; // ch:R16 每次进入重算（原靠调用方先清零，若重复调用会累加导致排版分支走错）
                 if (canshuIni.ReadString("camera1", "en", "1使用中").Contains("使用"))
                 {
-                    button18.Text = "1使用中";
+                    Lang.SetF(button18, "{0}使用中", 1);
                     myjob1.en = 1;
                     tableLayoutPanel2.Visible = true;
                 }
                 else
                 {
-                    button18.Text = "1屏蔽中";
+                    Lang.SetF(button18, "{0}屏蔽中", 1);
                     myjob1.en = 0;
                     tableLayoutPanel2.Visible = false; // ch:P2-20 原缺此句（2~8 相机屏蔽分支都有）：ini 配置为屏蔽时相机1渲染面板仍显示
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera2", "en", "2使用中").Contains("使用"))
                 {
-                    button19.Text = "2使用中";
+                    Lang.SetF(button19, "{0}使用中", 2);
                     myjob2.en = 1;
                     tableLayoutPanel3.Visible = true;
                 }
                 else
                 {
-                    button19.Text = "2屏蔽中";
+                    Lang.SetF(button19, "{0}屏蔽中", 2);
                     myjob2.en = 0;
                     tableLayoutPanel3.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera3", "en", "3使用中").Contains("使用"))
                 {
-                    button34.Text = "3使用中";
+                    Lang.SetF(button34, "{0}使用中", 3);
                     myjob3.en = 1;
                     tableLayoutPanel5.Visible = true;
                 }
                 else
                 {
-                    button34.Text = "3屏蔽中";
+                    Lang.SetF(button34, "{0}屏蔽中", 3);
                     myjob3.en = 0;
                     tableLayoutPanel5.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera4", "en", "4使用中").Contains("使用"))
                 {
-                    button33.Text = "4使用中";
+                    Lang.SetF(button33, "{0}使用中", 4);
                     myjob4.en = 1;
                     tableLayoutPanel7.Visible = true;
                 }
                 else
                 {
-                    button33.Text = "4屏蔽中";
+                    Lang.SetF(button33, "{0}屏蔽中", 4);
                     myjob4.en = 0;
                     tableLayoutPanel7.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera5", "en", "5使用中").Contains("使用"))
                 {
-                    button30.Text = "5使用中";
+                    Lang.SetF(button30, "{0}使用中", 5);
                     myjob5.en = 1;
                     tableLayoutPanel9.Visible = true;
                 }
                 else
                 {
-                    button30.Text = "5屏蔽中";
+                    Lang.SetF(button30, "{0}屏蔽中", 5);
                     myjob5.en = 0;
                     tableLayoutPanel9.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera6", "en", "6使用中").Contains("使用"))
                 {
-                    button29.Text = "6使用中";
+                    Lang.SetF(button29, "{0}使用中", 6);
                     myjob6.en = 1;
                     tableLayoutPanel12.Visible = true;
                 }
                 else
                 {
-                    button29.Text = "6屏蔽中";
+                    Lang.SetF(button29, "{0}屏蔽中", 6);
                     myjob6.en = 0;
                     tableLayoutPanel12.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera7", "en", "7使用中").Contains("使用"))
                 {
-                    button28.Text = "7使用中";
+                    Lang.SetF(button28, "{0}使用中", 7);
                     myjob7.en = 1;
                     tableLayoutPanel14.Visible = true;
                 }
                 else
                 {
-                    button28.Text = "7屏蔽中";
+                    Lang.SetF(button28, "{0}屏蔽中", 7);
                     myjob7.en = 0;
                     tableLayoutPanel14.Visible = false;
                     camera_sum++;
                 }
                 if (canshuIni.ReadString("camera8", "en", "8使用中").Contains("使用"))
                 {
-                    button21.Text = "8使用中";
+                    Lang.SetF(button21, "{0}使用中", 8);
                     myjob8.en = 1;
                     tableLayoutPanel16.Visible = true;
                 }
                 else
                 {
-                    button21.Text = "8屏蔽中";
+                    Lang.SetF(button21, "{0}屏蔽中", 8);
                     myjob8.en = 0;
                     tableLayoutPanel16.Visible = false;
                     camera_sum++;
@@ -16919,20 +16935,20 @@ namespace WindowsFormsApplication1
                         string tm1 = ReadBlockInputStringSafe(myjob1, "triggermode");
                         if (tm1 == "触发拍照" || tm1 == "连续运行" || tm1 == "通讯触发")
                         {
-                            comboBox1.Text = tm1.Replace("\0", "");
+                            Lang.SetComboValue(comboBox1, tm1.Replace("\0", ""));
                             myjob1.triggerMode = tm1.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera1", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox1.Text = fallback;
+                            Lang.SetComboValue(comboBox1, fallback);
                             myjob1.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera1", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox1.Text = fallback;
+                        Lang.SetComboValue(comboBox1, fallback);
                         myjob1.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera1:" + ex.Message);
                     }
@@ -16941,20 +16957,20 @@ namespace WindowsFormsApplication1
                         string tm2 = ReadBlockInputStringSafe(myjob2, "triggermode");
                         if (tm2 == "触发拍照" || tm2 == "连续运行" || tm2 == "通讯触发")
                         {
-                            comboBox4.Text = tm2.Replace("\0", "");
+                            Lang.SetComboValue(comboBox4, tm2.Replace("\0", ""));
                             myjob2.triggerMode = tm2.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera2", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox4.Text = fallback;
+                            Lang.SetComboValue(comboBox4, fallback);
                             myjob2.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera2", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox4.Text = fallback;
+                        Lang.SetComboValue(comboBox4, fallback);
                         myjob2.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera2:" + ex.Message);
                     }
@@ -16963,20 +16979,20 @@ namespace WindowsFormsApplication1
                         string tm3 = ReadBlockInputStringSafe(myjob3, "triggermode");
                         if (tm3 == "触发拍照" || tm3 == "连续运行" || tm3 == "通讯触发")
                         {
-                            comboBox5.Text = tm3.Replace("\0", "");
+                            Lang.SetComboValue(comboBox5, tm3.Replace("\0", ""));
                             myjob3.triggerMode = tm3.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera3", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox5.Text = fallback;
+                            Lang.SetComboValue(comboBox5, fallback);
                             myjob3.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera3", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox5.Text = fallback;
+                        Lang.SetComboValue(comboBox5, fallback);
                         myjob3.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera3:" + ex.Message);
                     }
@@ -16985,20 +17001,20 @@ namespace WindowsFormsApplication1
                         string tm4 = ReadBlockInputStringSafe(myjob4, "triggermode");
                         if (tm4 == "触发拍照" || tm4 == "连续运行" || tm4 == "通讯触发")
                         {
-                            comboBox8.Text = tm4.Replace("\0", "");
+                            Lang.SetComboValue(comboBox8, tm4.Replace("\0", ""));
                             myjob4.triggerMode = tm4.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera4", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox8.Text = fallback;
+                            Lang.SetComboValue(comboBox8, fallback);
                             myjob4.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera4", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox8.Text = fallback;
+                        Lang.SetComboValue(comboBox8, fallback);
                         myjob4.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera4:" + ex.Message);
                     }
@@ -17007,20 +17023,20 @@ namespace WindowsFormsApplication1
                         string tm5 = ReadBlockInputStringSafe(myjob5, "triggermode");
                         if (tm5 == "触发拍照" || tm5 == "连续运行" || tm5 == "通讯触发")
                         {
-                            comboBox25.Text = tm5.Replace("\0", "");
+                            Lang.SetComboValue(comboBox25, tm5.Replace("\0", ""));
                             myjob5.triggerMode = tm5.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera5", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox25.Text = fallback;
+                            Lang.SetComboValue(comboBox25, fallback);
                             myjob5.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera5", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox25.Text = fallback;
+                        Lang.SetComboValue(comboBox25, fallback);
                         myjob5.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera5:" + ex.Message);
                     }
@@ -17029,20 +17045,20 @@ namespace WindowsFormsApplication1
                         string tm6 = ReadBlockInputStringSafe(myjob6, "triggermode");
                         if (tm6 == "触发拍照" || tm6 == "连续运行" || tm6 == "通讯触发")
                         {
-                            comboBox28.Text = tm6.Replace("\0", "");
+                            Lang.SetComboValue(comboBox28, tm6.Replace("\0", ""));
                             myjob6.triggerMode = tm6.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera6", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox28.Text = fallback;
+                            Lang.SetComboValue(comboBox28, fallback);
                             myjob6.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera6", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox28.Text = fallback;
+                        Lang.SetComboValue(comboBox28, fallback);
                         myjob6.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera6:" + ex.Message);
                     }
@@ -17051,20 +17067,20 @@ namespace WindowsFormsApplication1
                         string tm7 = ReadBlockInputStringSafe(myjob7, "triggermode");
                         if (tm7 == "触发拍照" || tm7 == "连续运行" || tm7 == "通讯触发")
                         {
-                            comboBox31.Text = tm7.Replace("\0", "");
+                            Lang.SetComboValue(comboBox31, tm7.Replace("\0", ""));
                             myjob7.triggerMode = tm7.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera7", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox31.Text = fallback;
+                            Lang.SetComboValue(comboBox31, fallback);
                             myjob7.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera7", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox31.Text = fallback;
+                        Lang.SetComboValue(comboBox31, fallback);
                         myjob7.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera7:" + ex.Message);
                     }
@@ -17073,20 +17089,20 @@ namespace WindowsFormsApplication1
                         string tm8 = ReadBlockInputStringSafe(myjob8, "triggermode");
                         if (tm8 == "触发拍照" || tm8 == "连续运行" || tm8 == "通讯触发")
                         {
-                            comboBox34.Text = tm8.Replace("\0", "");
+                            Lang.SetComboValue(comboBox34, tm8.Replace("\0", ""));
                             myjob8.triggerMode = tm8.Replace("\0", "");
                         }
                         else
                         {
                             string fallback = canshuIni.ReadString("camera8", "triggermode", "连续运行").Replace("\0", "");
-                            comboBox34.Text = fallback;
+                            Lang.SetComboValue(comboBox34, fallback);
                             myjob8.triggerMode = fallback;
                         }
                     }
                     catch (Exception ex)
                     {
                         string fallback = canshuIni.ReadString("camera8", "triggermode", "连续运行").Replace("\0", "");
-                        comboBox34.Text = fallback;
+                        Lang.SetComboValue(comboBox34, fallback);
                         myjob8.triggerMode = fallback;
                         MsgErroeLog.WriteLog("trriger_set camera8:" + ex.Message);
                     }
@@ -17611,7 +17627,7 @@ namespace WindowsFormsApplication1
             catch (Exception ex)
             {
                 MsgErroeLog.WriteLog("存图设置保存失败:" + ex.Message);
-                MessageBox.Show(this, "存图设置保存失败：" + ex.Message, "存图设置",
+                Lang.MsgBox(this, "存图设置保存失败：" + ex.Message, "存图设置",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -18317,7 +18333,7 @@ namespace WindowsFormsApplication1
                             checkedListBox1.SetItemChecked(7, false);
                             button2.Enabled = false;
                             button1.Enabled = false;
-                            label12.Text = "加密中";
+                            Lang.Set(label12, "加密中");
                             button5.Visible = true;
                             textBox4.Visible = true;
                             pictureBox1.Visible = true;
@@ -18531,80 +18547,80 @@ namespace WindowsFormsApplication1
 
         private void button20_Click(object sender, EventArgs e)
         {
-            if (button20.Text == "顶" && listBox10.Visible == true)
+            if (Lang.Is(button20, "顶") && listBox10.Visible == true)
             {
                 if (yunxing == false && listBox10.Items.Count > 0)
                 {
                     listBox10.SelectedIndex = 0;
-                    button20.Text = "底";
+                    Lang.Set(button20, "底");
                 }
             }
-            else if (button20.Text == "底" && listBox10.Visible == true)
+            else if (Lang.Is(button20, "底") && listBox10.Visible == true)
             {
                 if (yunxing == false && listBox10.Items.Count > 0)
                 {
                     listBox10.SelectedIndex = listBox10.Items.Count - 1;
-                    button20.Text = "顶";
+                    Lang.Set(button20, "顶");
                 }
             }
         }
 
         private void button44_Click(object sender, EventArgs e)
         {
-            if (button44.Text == "顶" && listBox11.Visible == true)
+            if (Lang.Is(button44, "顶") && listBox11.Visible == true)
             {
                 if (yunxing == false && listBox11.Items.Count > 0)
                 {
                     listBox11.SelectedIndex = 0;
-                    button44.Text = "底";
+                    Lang.Set(button44, "底");
                 }
             }
-            else if (button44.Text == "底" && listBox11.Visible == true)
+            else if (Lang.Is(button44, "底") && listBox11.Visible == true)
             {
                 if (yunxing == false && listBox11.Items.Count > 0)
                 {
                     listBox11.SelectedIndex = listBox11.Items.Count - 1;
-                    button44.Text = "顶";
+                    Lang.Set(button44, "顶");
                 }
             }
         }
 
         private void button57_Click(object sender, EventArgs e)
         {
-            if (button57.Text == "顶" && listBox12.Visible == true)
+            if (Lang.Is(button57, "顶") && listBox12.Visible == true)
             {
                 if (yunxing == false && listBox12.Items.Count > 0)
                 {
                     listBox12.SelectedIndex = 0;
-                    button57.Text = "底";
+                    Lang.Set(button57, "底");
                 }
             }
-            else if (button57.Text == "底" && listBox12.Visible == true)
+            else if (Lang.Is(button57, "底") && listBox12.Visible == true)
             {
                 if (yunxing == false && listBox12.Items.Count > 0)
                 {
                     listBox12.SelectedIndex = listBox12.Items.Count - 1;
-                    button57.Text = "顶";
+                    Lang.Set(button57, "顶");
                 }
             }
         }
 
         private void button70_Click(object sender, EventArgs e)
         {
-            if (button70.Text == "顶" && listBox13.Visible == true)
+            if (Lang.Is(button70, "顶") && listBox13.Visible == true)
             {
                 if (yunxing == false && listBox13.Items.Count > 0)
                 {
                     listBox13.SelectedIndex = 0;
-                    button70.Text = "底";
+                    Lang.Set(button70, "底");
                 }
             }
-            else if (button70.Text == "底" && listBox13.Visible == true)
+            else if (Lang.Is(button70, "底") && listBox13.Visible == true)
             {
                 if (yunxing == false && listBox13.Items.Count > 0)
                 {
                     listBox13.SelectedIndex = listBox13.Items.Count - 1;
-                    button70.Text = "顶";
+                    Lang.Set(button70, "顶");
                 }
             }
         }
@@ -18724,7 +18740,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox10.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -18749,7 +18765,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox11.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -18774,7 +18790,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox12.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -18799,7 +18815,7 @@ namespace WindowsFormsApplication1
                 PictureListItem item = (PictureListItem)listBox13.SelectedItem;
                 if (item == null)
                 {
-                    MessageBox.Show("请选择图片");
+                    Lang.MsgBox("请选择图片");
                     return;
                 }
                 else
@@ -18851,13 +18867,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox25.Text.Contains("连续运行"))
+                    if (Lang.ComboValue(comboBox25).Contains("连续运行"))
                     {
                         if (m_MyCamera[4] != null) m_MyCamera[4].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger5.Enabled = false;
                         bnTriggerExec5.Enabled = false;
                     }
-                    else if (comboBox25.Text.Contains("触发拍照") || comboBox25.Text.Contains("通讯触发"))
+                    else if (Lang.ComboValue(comboBox25).Contains("触发拍照") || Lang.ComboValue(comboBox25).Contains("通讯触发"))
                     {
 
                         if (m_MyCamera[4] != null) m_MyCamera[4].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -18868,7 +18884,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger5.Checked || comboBox25.Text.Contains("通讯触发"))
+                        if (cbSoftTrigger5.Checked || Lang.ComboValue(comboBox25).Contains("通讯触发"))
                         {
                             if (m_MyCamera[4] != null) m_MyCamera[4].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing5)
@@ -18888,7 +18904,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换5");
                 }
-                myjob5.triggerMode = comboBox25.Text;
+                myjob5.triggerMode = Lang.ComboValue(comboBox25);
             }
         }
 
@@ -18898,13 +18914,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox28.Text.Contains("连续运行"))
+                    if (Lang.ComboValue(comboBox28).Contains("连续运行"))
                     {
                         if (m_MyCamera[5] != null) m_MyCamera[5].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger6.Enabled = false;
                         bnTriggerExec6.Enabled = false;
                     }
-                    else if (comboBox28.Text.Contains("触发拍照") || comboBox28.Text.Contains("通讯触发"))
+                    else if (Lang.ComboValue(comboBox28).Contains("触发拍照") || Lang.ComboValue(comboBox28).Contains("通讯触发"))
                     {
 
                         if (m_MyCamera[5] != null) m_MyCamera[5].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -18915,7 +18931,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger6.Checked || comboBox28.Text.Contains("通讯触发"))
+                        if (cbSoftTrigger6.Checked || Lang.ComboValue(comboBox28).Contains("通讯触发"))
                         {
                             if (m_MyCamera[5] != null) m_MyCamera[5].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing6)
@@ -18935,7 +18951,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换6");
                 }
-                myjob6.triggerMode = comboBox28.Text;
+                myjob6.triggerMode = Lang.ComboValue(comboBox28);
             }
         }
 
@@ -18945,13 +18961,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox31.Text.Contains("连续运行"))
+                    if (Lang.ComboValue(comboBox31).Contains("连续运行"))
                     {
                         if (m_MyCamera[6] != null) m_MyCamera[6].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger7.Enabled = false;
                         bnTriggerExec7.Enabled = false;
                     }
-                    else if (comboBox31.Text.Contains("触发拍照") || comboBox31.Text.Contains("通讯触发"))
+                    else if (Lang.ComboValue(comboBox31).Contains("触发拍照") || Lang.ComboValue(comboBox31).Contains("通讯触发"))
                     {
 
                         if (m_MyCamera[6] != null) m_MyCamera[6].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -18962,7 +18978,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger7.Checked || comboBox31.Text.Contains("通讯触发"))
+                        if (cbSoftTrigger7.Checked || Lang.ComboValue(comboBox31).Contains("通讯触发"))
                         {
                             if (m_MyCamera[6] != null) m_MyCamera[6].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing7)
@@ -18982,7 +18998,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换7");
                 }
-                myjob7.triggerMode = comboBox31.Text;
+                myjob7.triggerMode = Lang.ComboValue(comboBox31);
             }
         }
 
@@ -18992,13 +19008,13 @@ namespace WindowsFormsApplication1
             {
                 try
                 {
-                    if (comboBox34.Text.Contains("连续运行"))
+                    if (Lang.ComboValue(comboBox34).Contains("连续运行"))
                     {
                         if (m_MyCamera[7] != null) m_MyCamera[7].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_OFF);
                         cbSoftTrigger8.Enabled = false;
                         bnTriggerExec8.Enabled = false;
                     }
-                    else if (comboBox34.Text.Contains("触发拍照") || comboBox34.Text.Contains("通讯触发"))
+                    else if (Lang.ComboValue(comboBox34).Contains("触发拍照") || Lang.ComboValue(comboBox34).Contains("通讯触发"))
                     {
 
                         if (m_MyCamera[7] != null) m_MyCamera[7].MV_CC_SetEnumValue_NET("TriggerMode", (uint)MyCamera.MV_CAM_TRIGGER_MODE.MV_TRIGGER_MODE_ON);
@@ -19009,7 +19025,7 @@ namespace WindowsFormsApplication1
                         //           3 - Line3;
                         //           4 - Counter;
                         //           7 - Software;
-                        if (cbSoftTrigger8.Checked || comboBox34.Text.Contains("通讯触发"))
+                        if (cbSoftTrigger8.Checked || Lang.ComboValue(comboBox34).Contains("通讯触发"))
                         {
                             if (m_MyCamera[7] != null) m_MyCamera[7].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
                             if (m_bGrabbing8)
@@ -19029,7 +19045,7 @@ namespace WindowsFormsApplication1
                 {
                     MsgErroeLog.WriteLog(ex.Message + "触发切换8");
                 }
-                myjob8.triggerMode = comboBox34.Text;
+                myjob8.triggerMode = Lang.ComboValue(comboBox34);
             }
         }
 
@@ -19819,7 +19835,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger5.Checked || comboBox25.Text.Contains("通讯触发"))
+                if (cbSoftTrigger5.Checked || Lang.ComboValue(comboBox25).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[4] != null) m_MyCamera[4].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -19841,7 +19857,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger6.Checked || comboBox28.Text.Contains("通讯触发"))
+                if (cbSoftTrigger6.Checked || Lang.ComboValue(comboBox28).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[5] != null) m_MyCamera[5].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -19863,7 +19879,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger7.Checked || comboBox31.Text.Contains("通讯触发"))
+                if (cbSoftTrigger7.Checked || Lang.ComboValue(comboBox31).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[6] != null) m_MyCamera[6].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -19885,7 +19901,7 @@ namespace WindowsFormsApplication1
         {
             try
             {
-                if (cbSoftTrigger8.Checked || comboBox34.Text.Contains("通讯触发"))
+                if (cbSoftTrigger8.Checked || Lang.ComboValue(comboBox34).Contains("通讯触发"))
                 {
                     // ch:触发源设为软触发 | en:Set trigger source as Software
                     if (m_MyCamera[7] != null) m_MyCamera[7].MV_CC_SetEnumValue_NET("TriggerSource", (uint)MyCamera.MV_CAM_TRIGGER_SOURCE.MV_TRIGGER_SOURCE_SOFTWARE);
@@ -20007,14 +20023,14 @@ namespace WindowsFormsApplication1
 
         private void button31_Click(object sender, EventArgs e)
         {
-            if (button31.Text == "输出取反")
+            if (Lang.Is(button31, "输出取反"))
             {
-                button31.Text = "输出取正";
+                Lang.Set(button31, "输出取正");
                 shuchuqufan = "Reject";
             }
             else
             {
-                button31.Text = "输出取反";
+                Lang.Set(button31, "输出取反");
                 shuchuqufan = "Accept";
             }
         }
@@ -20382,7 +20398,7 @@ namespace WindowsFormsApplication1
 
         private void comboBox2_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (comboBox2.Text.Contains("使能"))
+            if (Lang.ComboValue(comboBox2).Contains("使能"))
             {
                 myjob1.IO = true;
             }
@@ -20394,7 +20410,7 @@ namespace WindowsFormsApplication1
 
         private void comboBox3_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (comboBox3.Text.Contains("使能"))
+            if (Lang.ComboValue(comboBox3).Contains("使能"))
             {
                 myjob1.xuanran = true;
             }
@@ -20406,7 +20422,7 @@ namespace WindowsFormsApplication1
 
         private void comboBox6_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (comboBox6.Text.Contains("使能"))
+            if (Lang.ComboValue(comboBox6).Contains("使能"))
             {
                 myjob1.cuntu = true;
             }
@@ -20560,13 +20576,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob1.blockLock) { myjob1.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\1\\" + comboBox7.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera1", "fen", comboBox7.SelectedItem.ToString());
-                    MessageBox.Show("切换流程1:" + comboBox7.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程1:" + comboBox7.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob1);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程1:" + comboBox7.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程1:" + comboBox7.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20619,13 +20635,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob2.blockLock) { myjob2.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\2\\" + comboBox9.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera2", "fen", comboBox9.SelectedItem.ToString());
-                    MessageBox.Show("切换流程2:" + comboBox9.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程2:" + comboBox9.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob2);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程2:" + comboBox9.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程2:" + comboBox9.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20638,13 +20654,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob3.blockLock) { myjob3.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\3\\" + comboBox10.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera3", "fen", comboBox10.SelectedItem.ToString());
-                    MessageBox.Show("切换流程3:" + comboBox10.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程3:" + comboBox10.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob3);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程3:" + comboBox10.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程3:" + comboBox10.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20657,13 +20673,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob4.blockLock) { myjob4.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\4\\" + comboBox11.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera4", "fen", comboBox11.SelectedItem.ToString());
-                    MessageBox.Show("切换流程4:" + comboBox11.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程4:" + comboBox11.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob4);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程4:" + comboBox11.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程4:" + comboBox11.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20676,13 +20692,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob5.blockLock) { myjob5.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\5\\" + comboBox12.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera5", "fen", comboBox12.SelectedItem.ToString());
-                    MessageBox.Show("切换流程5:" + comboBox12.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程5:" + comboBox12.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob5);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程5:" + comboBox12.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程5:" + comboBox12.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20695,13 +20711,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob6.blockLock) { myjob6.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\6\\" + comboBox13.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera6", "fen", comboBox13.SelectedItem.ToString());
-                    MessageBox.Show("切换流程6:" + comboBox13.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程6:" + comboBox13.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob6);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程6:" + comboBox13.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程6:" + comboBox13.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20714,13 +20730,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob7.blockLock) { myjob7.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\7\\" + comboBox14.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera7", "fen", comboBox14.SelectedItem.ToString());
-                    MessageBox.Show("切换流程7:" + comboBox14.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程7:" + comboBox14.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob7);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程7:" + comboBox14.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程7:" + comboBox14.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20733,13 +20749,13 @@ namespace WindowsFormsApplication1
                 {
                     lock (myjob8.blockLock) { myjob8.block = (CogToolBlock)CogSerializer.LoadObjectFromFile(wenjianjia + "\\8\\" + comboBox15.SelectedItem.ToString()); } // ch:R43 P2-3 替换指针与 Run 串行
                     canshuIni.WriteString("camera8", "fen", comboBox15.SelectedItem.ToString());
-                    MessageBox.Show("切换流程8:" + comboBox15.SelectedItem.ToString() + "成功");
+                    Lang.MsgBox("切换流程8:" + comboBox15.SelectedItem.ToString() + "成功");
                     sync_job_meta(myjob8);
                 }
                 catch (Exception ex)
                 {
                     MsgErroeLog.WriteLog(ex.Message);
-                    MessageBox.Show("切换流程8:" + comboBox15.SelectedItem.ToString() + "失败");
+                    Lang.MsgBox("切换流程8:" + comboBox15.SelectedItem.ToString() + "失败");
                 }
             }
         }
@@ -20760,7 +20776,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20780,7 +20796,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20791,11 +20807,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob1, comboBox16.Text, textBox13.Text); // ch:P2 手参写入改走 blockLock 保护路径，避免与检测线程 Run 并发
                 }
-                MessageBox.Show("参数:" + comboBox16.Text + "写入数值" + textBox13.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox16.Text + "写入数值" + textBox13.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20810,7 +20826,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20830,7 +20846,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20842,11 +20858,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob8, comboBox26.Text, textBox35.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox26.Text + "写入数值" + textBox35.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox26.Text + "写入数值" + textBox35.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20861,7 +20877,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20873,11 +20889,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob2, comboBox17.Text, textBox23.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox17.Text + "写入数值" + textBox23.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox17.Text + "写入数值" + textBox23.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20897,7 +20913,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20917,7 +20933,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20937,7 +20953,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20957,7 +20973,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20977,7 +20993,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -20997,7 +21013,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21009,11 +21025,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob7, comboBox24.Text, textBox31.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox24.Text + "写入数值" + textBox31.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox24.Text + "写入数值" + textBox31.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21025,11 +21041,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob6, comboBox23.Text, textBox30.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox23.Text + "写入数值" + textBox30.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox23.Text + "写入数值" + textBox30.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21041,11 +21057,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob5, comboBox20.Text, textBox29.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox20.Text + "写入数值" + textBox29.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox20.Text + "写入数值" + textBox29.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21057,11 +21073,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob4, comboBox19.Text, textBox25.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox19.Text + "写入数值" + textBox25.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox19.Text + "写入数值" + textBox25.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21073,11 +21089,11 @@ namespace WindowsFormsApplication1
                 {
                     SetBlockInputSafe(myjob3, comboBox18.Text, textBox24.Text); // ch:P2 手参写入改走 blockLock 保护路径
                 }
-                MessageBox.Show("参数:" + comboBox18.Text + "写入数值" + textBox24.Text + "成功");
+                Lang.MsgBox("参数:" + comboBox18.Text + "写入数值" + textBox24.Text + "成功");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21092,7 +21108,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21107,7 +21123,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21122,7 +21138,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21137,7 +21153,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -21152,7 +21168,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
@@ -22882,11 +22898,11 @@ namespace WindowsFormsApplication1
                 try
                 {
                     myjob2.calib.Calibration.Calibrate();
-                    MessageBox.Show("相机2标定成功");
+                    Lang.MsgBox("相机2标定成功");
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message);
+                    Lang.MsgBox(ex.Message);
                 }
             }
         }
@@ -22898,11 +22914,11 @@ namespace WindowsFormsApplication1
                 try
                 {
                     myjob1.calib.Calibration.Calibrate();
-                    MessageBox.Show("相机1标定成功");
+                    Lang.MsgBox("相机1标定成功");
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message);
+                    Lang.MsgBox(ex.Message);
                 }
             }
         }
@@ -22916,56 +22932,56 @@ namespace WindowsFormsApplication1
         {
             f9[0] = new Form9(myjob1.block);
             f9[0].Show();
-            f9[0].label2.Text = "相机一";
+            Lang.Set(f9[0].label2, "相机一");
         }
 
         private void 相机2ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[1] = new Form9(myjob2.block);
             f9[1].Show();
-            f9[1].label2.Text = "相机二";
+            Lang.Set(f9[1].label2, "相机二");
         }
 
         private void 相机3ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[2] = new Form9(myjob3.block);
             f9[2].Show();
-            f9[2].label2.Text = "相机三";
+            Lang.Set(f9[2].label2, "相机三");
         }
 
         private void 相机4ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[3] = new Form9(myjob4.block);
             f9[3].Show();
-            f9[3].label2.Text = "相机四";
+            Lang.Set(f9[3].label2, "相机四");
         }
 
         private void 相机5ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[4] = new Form9(myjob5.block);
             f9[4].Show();
-            f9[4].label2.Text = "相机五";
+            Lang.Set(f9[4].label2, "相机五");
         }
 
         private void 相机6ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[5] = new Form9(myjob6.block);
             f9[5].Show();
-            f9[5].label2.Text = "相机六";
+            Lang.Set(f9[5].label2, "相机六");
         }
 
         private void 相机7ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[6] = new Form9(myjob7.block);
             f9[6].Show();
-            f9[6].label2.Text = "相机七";
+            Lang.Set(f9[6].label2, "相机七");
         }
 
         private void 相机8ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             f9[7] = new Form9(myjob8.block);
             f9[7].Show();
-            f9[7].label2.Text = "相机八";
+            Lang.Set(f9[7].label2, "相机八");
         }
 
         private void cogRecordDisplay1_DoubleClick(object sender, EventArgs e)
@@ -23790,7 +23806,7 @@ namespace WindowsFormsApplication1
                 if (comboBox38.Items.Count == 0)
                 {
                     comboBox38.Items.Add(canshu);
-                    MessageBox.Show("参数添加成功");
+                    Lang.MsgBox("参数添加成功");
                 }
                 else
                 {
@@ -23798,7 +23814,7 @@ namespace WindowsFormsApplication1
                     {
                         if (comboBox38.Items[i].ToString() == canshu)
                         {
-                            MessageBox.Show("参数名重复");
+                            Lang.MsgBox("参数名重复");
                             cc = 1;
                             return;
                         }
@@ -23806,7 +23822,7 @@ namespace WindowsFormsApplication1
                     if (cc == 0)
                     {
                         comboBox38.Items.Add(canshu);
-                        MessageBox.Show("参数添加成功");
+                        Lang.MsgBox("参数添加成功");
                     }
                 }
 
@@ -23814,7 +23830,7 @@ namespace WindowsFormsApplication1
             }
             else
             {
-                MessageBox.Show("请输入参数名");
+                Lang.MsgBox("请输入参数名");
             }
 
         }
@@ -23964,65 +23980,56 @@ namespace WindowsFormsApplication1
 
         private void comboBox39_SelectedIndexChanged(object sender, EventArgs e)
         {
-            switch (comboBox39.Text)
+            // ch:v1.3.72 统一语言切换：主窗体 + 所有已打开子窗体/菜单/表格表头/提示框一起切换，并持久化到 code.ini
+            //   说明：comboBox39 的 Fr/Ja 暂按英文界面兜底，后续补充其他语言时在 LanguageCatalog 增加词典即可
+            if (_suppressLanguageChange) return;
+            try
             {
-                case "zh-CN":
-                    this.Invoke(new Action(() =>
-                    {
-                        Thread.CurrentThread.CurrentUICulture = new CultureInfo(comboBox39.Text);
-                        Thread.CurrentThread.CurrentCulture = CultureInfo.CreateSpecificCulture(comboBox39.Text);
-                        保存ToolStripMenuItem.Text = Properties.ZH_cn.保存;
-                        设置ToolStripMenuItem.Text = Properties.ZH_cn.菜单;
-                        打开ToolStripMenuItem.Text = Properties.ZH_cn.打开;
-                        另存为ToolStripMenuItem.Text = Properties.ZH_cn.另存为;
-                        用户登录ToolStripMenuItem.Text = Properties.ZH_cn.登录;
-                        注销ToolStripMenuItem.Text = Properties.ZH_cn.注销;
-                        查找ToolStripMenuItem.Text = Properties.ZH_cn.通讯;
-                    }));
-                    break;
-                case "En":
-                    this.Invoke(new Action(() =>
-                    {
-                        Thread.CurrentThread.CurrentUICulture = new CultureInfo(comboBox39.Text);
-                        Thread.CurrentThread.CurrentCulture = CultureInfo.CreateSpecificCulture(comboBox39.Text);
-                        保存ToolStripMenuItem.Text = Properties.En.保存;
-                        设置ToolStripMenuItem.Text = Properties.En.菜单;
-                        打开ToolStripMenuItem.Text = Properties.En.打开;
-                        另存为ToolStripMenuItem.Text = Properties.En.另存为;
-                        用户登录ToolStripMenuItem.Text = Properties.En.登录;
-                        注销ToolStripMenuItem.Text = Properties.En.注销;
-                        查找ToolStripMenuItem.Text = Properties.En.通讯;
-                    }));
-                    break;
-                case "Fr":
-                    this.Invoke(new Action(() =>
-                    {
-                        Thread.CurrentThread.CurrentUICulture = new CultureInfo(comboBox39.Text);
-                        Thread.CurrentThread.CurrentCulture = CultureInfo.CreateSpecificCulture(comboBox39.Text);
-                        保存ToolStripMenuItem.Text = Properties.Fr.保存;
-                        设置ToolStripMenuItem.Text = Properties.Fr.菜单;
-                        打开ToolStripMenuItem.Text = Properties.Fr.打开;
-                        另存为ToolStripMenuItem.Text = Properties.Fr.另存为;
-                        用户登录ToolStripMenuItem.Text = Properties.Fr.登录;
-                        注销ToolStripMenuItem.Text = Properties.Fr.注销;
-                        查找ToolStripMenuItem.Text = Properties.Fr.通讯;
-                    }));
-                    break;
-                case "Ja":
-                    this.Invoke(new Action(() =>
-                    {
-                        Thread.CurrentThread.CurrentUICulture = new CultureInfo(comboBox39.Text);
-                        Thread.CurrentThread.CurrentCulture = CultureInfo.CreateSpecificCulture(comboBox39.Text);
-                        保存ToolStripMenuItem.Text = Properties.Ja.保存;
-                        设置ToolStripMenuItem.Text = Properties.Ja.菜单;
-                        打开ToolStripMenuItem.Text = Properties.Ja.打开;
-                        另存为ToolStripMenuItem.Text = Properties.Ja.另存为;
-                        用户登录ToolStripMenuItem.Text = Properties.Ja.登录;
-                        注销ToolStripMenuItem.Text = Properties.Ja.注销;
-                        查找ToolStripMenuItem.Text = Properties.Ja.通讯;
-                    }));
-                    break;
+                string code = (comboBox39.Text ?? "").Trim();
+                if (code.Length == 0) code = "zh-CN";
+                Lang.SetLanguage(code);
+                try { canshuIni.WriteString("ui", "language", code); }
+                catch (Exception ex) { MsgErroeLog.WriteLog("保存语言设置失败:" + ex.Message); }
+                RefreshLocalizedStatsList();
             }
+            catch (Exception ex)
+            {
+                MsgErroeLog.WriteLog("切换语言失败:" + ex.Message);
+            }
+        }
+
+        /// <summary>ch:v1.3.72 语言切换后刷新主界面统计列表（动态拼接文案不在控件树遍历范围内）。</summary>
+        private void RefreshLocalizedStatsList()
+        {
+            try
+            {
+                if (listBox2 == null) return;
+                for (int i = 0; i < listBox2.Items.Count; i++)
+                {
+                    string item = listBox2.Items[i] as string;
+                    if (string.IsNullOrEmpty(item)) continue;
+                    string localized = LocalizeStatLine(item);
+                    if (localized != item) listBox2.Items[i] = localized;
+                }
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("刷新统计列表语言失败:" + ex.Message); }
+        }
+
+        /// <summary>ch:v1.3.72 统计列表行按当前语言重建前缀（兼容中文/英文两种旧文本，可来回切换）。</summary>
+        private static string LocalizeStatLine(string item)
+        {
+            if (string.IsNullOrEmpty(item)) return item;
+            Match m = Regex.Match(item, @"^(?:产品类型:相机|Product type: Camera)(\d+)$");
+            if (m.Success) return Lang.F("产品类型:相机{0}", m.Groups[1].Value);
+            m = Regex.Match(item, @"^(?:检测数:|Inspected:)(.*)$");
+            if (m.Success) return Lang.T("检测数:") + m.Groups[1].Value;
+            m = Regex.Match(item, @"^(?:OK数:|OK count:)(.*)$");
+            if (m.Success) return Lang.T("OK数:") + m.Groups[1].Value;
+            m = Regex.Match(item, @"^(?:NG数:|NG count:)(.*)$");
+            if (m.Success) return Lang.T("NG数:") + m.Groups[1].Value;
+            m = Regex.Match(item, @"^(?:合格率:|Pass rate:)(.*)$");
+            if (m.Success) return Lang.T("合格率:") + m.Groups[1].Value;
+            return Lang.T(item);
         }
 
         private void toolStripMenuItem1_Click(object sender, EventArgs e)

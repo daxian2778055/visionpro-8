@@ -469,6 +469,8 @@
     <Compile Include="Core\CommChannelInfo.cs" />
     <Compile Include="Core\CommTriggerRules.cs" />
     <Compile Include="Core\AuthClockGuard.cs" />
+    <Compile Include="Core\Localization\LanguageCatalog.cs" />
+    <Compile Include="Core\Localization\Lang.cs" />
     <Compile Include="Core\MonitorGridLayout.cs" />
     <Compile Include="Core\CameraCountState.cs" />
     <Compile Include="Core\SchemeTablePanel.cs">

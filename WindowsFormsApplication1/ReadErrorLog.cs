@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -16,6 +16,7 @@ namespace WindowsFormsApplication1
         public ReadErrorLog()
         {
             InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/菜单随语言切换）
         }
 
         private void ReadErrorLog_Load(object sender, EventArgs e)

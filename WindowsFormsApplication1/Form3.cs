@@ -32,6 +32,7 @@ namespace WindowsFormsApplication1
             wdini.ReadINIFile(AppDomain.CurrentDomain.BaseDirectory + "//test.ini");
             this.f1 = f1;
             InitializeComponent();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（窗体/控件/下拉框随语言切换）
         }
         private ClassIni wdini = new ClassIni();
         private Thread getRecevice;
@@ -180,9 +181,9 @@ namespace WindowsFormsApplication1
             // 旧处理器写的是 "modbus_RTU"（下划线），设计器选项是 "modbus-RTU"（连字符）；
             //   升级时统一归一化，避免旧值被当成"无协议"而误开文本接收。
             string serialProtocol = ReadSerialSetting("xieyi", "serial", "无协议");
-            comboBox5.Text = serialProtocol.Replace("_", "-").Equals("modbus-RTU", StringComparison.OrdinalIgnoreCase)
-                ? "modbus-RTU" : "无协议";
-            serial_xieyi = comboBox5.Text;
+            Lang.SetComboValue(comboBox5, serialProtocol.Replace("_", "-").Equals("modbus-RTU", StringComparison.OrdinalIgnoreCase)
+                ? "modbus-RTU" : "无协议");
+            serial_xieyi = Lang.ComboValue(comboBox5);
             if (wdini.ReadString("jinzhi", "16en", "true") == "true")
             {
                 jinzhi = 1;
@@ -228,11 +229,11 @@ namespace WindowsFormsApplication1
             //  frm1.changedata_event+= new Form1.changedata(DataChange);
             groupBox1.Enabled = false;
             groupBox2.Enabled = false;
-            this.label5.Text = "端口号：端口未打开|";
-            this.label6.Text = "波特率：端口未打开|";
-            this.label7.Text = "数据位：端口未打开|";
-            this.label8.Text = "停止位：端口未打开|";
-            this.label9.Text = "校验: 端口未打开";
+            Lang.Set(label5, "端口号：端口未打开|");
+            Lang.Set(label6, "波特率：端口未打开|");
+            Lang.Set(label7, "数据位：端口未打开|");
+            Lang.Set(label8, "停止位：端口未打开|");
+            Lang.Set(label9, "校验: 端口未打开");
             List<string[]> loadedRows = _schemes.GetRows();
             ValidateLoadTriggerUniqueness(false, loadedRows); // ch:R43 装载期只记日志，不弹窗阻塞启动；ch:R12 按方案表全量校验
             RefreshPrefixConflictState(loadedRows); // ch:v1.3.56 R2 建立歧义触发串黑名单（存量前缀配置 fail-safe）
@@ -255,14 +256,14 @@ namespace WindowsFormsApplication1
                         Thread.Sleep(300);
                         if (!mdcan.port.IsOpen)
                            mdcan.port.Open();
-                        button6.Text = "关闭串口";
+                        Lang.Set(button6, "关闭串口");
                         groupBox1.Enabled = true;
                         groupBox2.Enabled = true;
-                        this.label5.Text = "端口号：" +mdcan.port.PortName + "|";
-                        this.label6.Text = "波特率：" +mdcan.port.BaudRate + "|";
-                        this.label7.Text = "数据位：" +mdcan.port.DataBits + "|";
-                        this.label8.Text = "停止位：" +mdcan.port.StopBits + "|";
-                        this.label9.Text = "校验:" + mdcan.port.Parity;
+                        Lang.SetF(label5, "端口号：{0}|", mdcan.port.PortName);
+                        Lang.SetF(label6, "波特率：{0}|", mdcan.port.BaudRate);
+                        Lang.SetF(label7, "数据位：{0}|", mdcan.port.DataBits);
+                        Lang.SetF(label8, "停止位：{0}|", mdcan.port.StopBits);
+                        Lang.SetF(label9, "校验:{0}", mdcan.port.Parity);
                         if (serial_xieyi == "无协议")
                             btnReceive_Click(null,null);
                     }
@@ -393,14 +394,14 @@ namespace WindowsFormsApplication1
                                     mdcan.port.Open();
                                 this.BeginInvoke(new Action(() => // ch:P1-③ 跨线程写控件必须封送
                                 {
-                                    button6.Text = "关闭串口";
+                                    Lang.Set(button6, "关闭串口");
                                     groupBox1.Enabled = true;
                                     groupBox2.Enabled = true;
-                                    this.label5.Text = "端口号：" + mdcan.port.PortName + "|";
-                                    this.label6.Text = "波特率：" + mdcan.port.BaudRate + "|";
-                                    this.label7.Text = "数据位：" + mdcan.port.DataBits + "|";
-                                    this.label8.Text = "停止位：" + mdcan.port.StopBits + "|";
-                                    this.label9.Text = "校验:" + mdcan.port.Parity;
+                                    Lang.SetF(label5, "端口号：{0}|", mdcan.port.PortName);
+                                    Lang.SetF(label6, "波特率：{0}|", mdcan.port.BaudRate);
+                                    Lang.SetF(label7, "数据位：{0}|", mdcan.port.DataBits);
+                                    Lang.SetF(label8, "停止位：{0}|", mdcan.port.StopBits);
+                                    Lang.SetF(label9, "校验:{0}", mdcan.port.Parity);
                                 }));
                                 monitor = "";
                             }
@@ -937,7 +938,7 @@ namespace WindowsFormsApplication1
                 label15.Visible = label16.Visible = label14.Visible = false;
                 _schemePanel.SaveRequested += delegate { button5_Click(this, EventArgs.Empty); }; // ch:R14-2 就地保存=原"保存设置"逻辑
                 _btnSchemeTable = new Button();
-                _btnSchemeTable.Text = "方案表(≤100)";
+                Lang.Set(_btnSchemeTable, "方案表(≤100)");
                 _btnSchemeTable.Width = 100;
                 _btnSchemeTable.Height = 24;
                 _btnSchemeTable.Location = new Point(button5.Location.X, button5.Location.Y + button5.Height + 6);
@@ -954,7 +955,7 @@ namespace WindowsFormsApplication1
         {
             using (Form dlg = new Form())
             {
-                dlg.Text = "方案表（最多 100 行；前 8 行与界面文本框双向同步）";
+                dlg.Text = Lang.T("方案表（最多 100 行；前 8 行与界面文本框双向同步）");
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.ClientSize = new Size(680, 460);
                 dlg.MinimizeBox = false;
@@ -977,7 +978,7 @@ namespace WindowsFormsApplication1
                 string msg = "载图触发串重复，无法确定切换目标：" + dup;
                 MsgErroeLog.WriteLog(msg);
                 if (showUi)
-                    MessageBox.Show(msg + "\r\n\r\n请修改重复的载图串后再保存。", "载图串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(msg + "\r\n\r\n请修改重复的载图串后再保存。", "载图串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             // ch:v1.3.54 P1 前缀冲突：无分隔符协议下 "1"/"12"、"相机1"/"相机10" 这类前缀关系在分包时会误切，
@@ -995,7 +996,7 @@ namespace WindowsFormsApplication1
                 string msg = "载图串存在前缀关系，分包时会误切方案：" + prefix;
                 MsgErroeLog.WriteLog(msg);
                 if (showUi)
-                    MessageBox.Show(msg + "\r\n\r\n无分隔符协议下前缀串无法区分（如 \"1\" 与 \"12\"），请改用互不为前缀的载图串后再保存。", "载图串前缀冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(msg + "\r\n\r\n无分隔符协议下前缀串无法区分（如 \"1\" 与 \"12\"），请改用互不为前缀的载图串后再保存。", "载图串前缀冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             // ch:v1.3.55 P3 载图串字节长度上限：SerialFrameAccumulator 累积上限 MaxFrame=1024 字节，
@@ -1010,7 +1011,7 @@ namespace WindowsFormsApplication1
                         + SerialFrameAccumulator.MaxFrame + "），运行期永远凑不齐、不会触发。";
                     MsgErroeLog.WriteLog(msg);
                     if (showUi)
-                        MessageBox.Show(msg + "\r\n\r\n请缩短该载图串后再保存。", "载图串超长", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        Lang.MsgBox(msg + "\r\n\r\n请缩短该载图串后再保存。", "载图串超长", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return false;
                 }
             }
@@ -1044,7 +1045,7 @@ namespace WindowsFormsApplication1
                 string msg = "载图串与相机触发串冲突：" + string.Join("；", cross.ToArray());
                 MsgErroeLog.WriteLog(msg);
                 if (showUi)
-                    MessageBox.Show(msg + "\r\n\r\n请修改冲突的载图串或相机触发串后再保存。", "触发串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox(msg + "\r\n\r\n请修改冲突的载图串或相机触发串后再保存。", "触发串冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
             return true;
@@ -1099,7 +1100,7 @@ namespace WindowsFormsApplication1
             if (!Visible || _prefixWarnShown || SuppressPrefixWarning || _prefixConflictWarning == null)
                 return;
             _prefixWarnShown = true;
-            MessageBox.Show(_prefixConflictWarning
+            Lang.MsgBox(_prefixConflictWarning
                 + "\r\n\r\n这些载图串已暂停自动切换（fail-safe），请修正为互不为前缀的触发串后重新保存。",
                 "载图串前缀冲突", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -1195,7 +1196,7 @@ namespace WindowsFormsApplication1
             {
                 timer1.Stop();
                 sRead.Close();
-                MessageBox.Show("发送文件成功！", "c#串口通讯");
+                Lang.MsgBox("发送文件成功！", "c#串口通讯");
               //this.label9.Text = "";
                 return;
             }
@@ -1219,17 +1220,17 @@ namespace WindowsFormsApplication1
                 write.Flush();
                 write.Close();
                 fs.Close();
-                MessageBox.Show("接收数据在：" + path);
+                Lang.MsgBox("接收数据在：" + path);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Lang.MsgBox(ex.Message);
             }
         }
 
         private void button6_Click(object sender, EventArgs e)
         {
-            if (button6.Text == "打开串口")
+            if (Lang.Is(button6, "打开串口"))
             {
                 if (strDataBits != "" && strportName != "" && strbaudRate != "" && strStopBits != "")
                 {
@@ -1242,37 +1243,37 @@ namespace WindowsFormsApplication1
                         }
                         else
                            mdcan.port.Open();
-                        button6.Text = "关闭串口";
+                        Lang.Set(button6, "关闭串口");
                         groupBox1.Enabled = true;
                         groupBox2.Enabled = true;
-                        this.label5.Text = "端口号：" +mdcan.port.PortName + "|";
-                        this.label6.Text = "波特率：" +mdcan.port.BaudRate + "|";
-                        this.label7.Text = "数据位：" +mdcan.port.DataBits + "|";
-                        this.label8.Text = "停止位：" +mdcan.port.StopBits + "|";
-                        this.label9.Text = "校验:" + mdcan.port.Parity;
+                        Lang.SetF(label5, "端口号：{0}|", mdcan.port.PortName);
+                        Lang.SetF(label6, "波特率：{0}|", mdcan.port.BaudRate);
+                        Lang.SetF(label7, "数据位：{0}|", mdcan.port.DataBits);
+                        Lang.SetF(label8, "停止位：{0}|", mdcan.port.StopBits);
+                        Lang.SetF(label9, "校验:{0}", mdcan.port.Parity);
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show("错误：" + ex.Message, "c#串口通讯");
+                        Lang.MsgBox("错误：" + ex.Message, "c#串口通讯");
 
                     }
                 }
                 else
-                    MessageBox.Show("请先设置串口!", "RS232串口通讯");
+                    Lang.MsgBox("请先设置串口!", "RS232串口通讯");
             }
             else
             {
                 timer1.Enabled = false;
-                button6.Text = "打开串口";
+                Lang.Set(button6, "打开串口");
                 if (mdcan.port.IsOpen)
                    mdcan.port.Close();
                 groupBox1.Enabled = false;
                 groupBox2.Enabled = false;
-                this.label5.Text = "端口号：端口未打开|";
-                this.label6.Text = "波特率：端口未打开|";
-                this.label7.Text = "数据位：端口未打开|";
-                this.label8.Text = "停止位：端口未打开|";
-                this.label9.Text = "校验: 端口未打开";
+                Lang.Set(label5, "端口号：端口未打开|");
+                Lang.Set(label6, "波特率：端口未打开|");
+                Lang.Set(label7, "数据位：端口未打开|");
+                Lang.Set(label8, "停止位：端口未打开|");
+                Lang.Set(label9, "校验: 端口未打开");
             }
         }
 
@@ -1315,12 +1316,12 @@ namespace WindowsFormsApplication1
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("错误", ex.Message);
+                    Lang.MsgBox("错误", ex.Message);
                 }
             }
             else
             {
-                MessageBox.Show("请先打开串口！");
+                Lang.MsgBox("请先打开串口！");
             }
         }
 
@@ -1340,7 +1341,7 @@ namespace WindowsFormsApplication1
                 }
                 catch (Exception err1)
                 {
-                    MessageBox.Show("文件打开错误！" + err1.Message, "提示信息", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Lang.MsgBox("文件打开错误！" + err1.Message, "提示信息", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
         }
@@ -1350,7 +1351,7 @@ namespace WindowsFormsApplication1
             //string filename = txtFileName.Text.Trim();
             //if (filename == "")
             //{
-            //    MessageBox.Show("请选择要发送的文件！", "Error");
+            //    Lang.MsgBox("请选择要发送的文件！", "Error");
             //    return;
             //}
             //else
@@ -1362,7 +1363,7 @@ namespace WindowsFormsApplication1
 
         private void btnReceive_Click(object sender, EventArgs e)
         {
-            if (btnReceive.Text == "接收数据")
+            if (Lang.Is(btnReceive, "接收数据"))
             {
                mdcan.port.Encoding = Encoding.GetEncoding("GB2312");
                 if (mdcan.port.IsOpen)
@@ -1370,7 +1371,7 @@ namespace WindowsFormsApplication1
                     // ch:上一次的接收线程尚未退出时不允许重开，避免新旧两个接收线程同时跑（去 Abort 后的保护）
                     if (getRecevice != null && getRecevice.IsAlive)
                     {
-                        MessageBox.Show("接收线程正在停止，请稍候再试");
+                        Lang.MsgBox("接收线程正在停止，请稍候再试");
                         return;
                     }
                     bAccpet = true;
@@ -1378,10 +1379,10 @@ namespace WindowsFormsApplication1
                     getRecevice = new Thread(new ThreadStart(testdelegate));
                     getRecevice.IsBackground = true; // ch:防止主程序退出后进程残留
                     getRecevice.Start();
-                    btnReceive.Text = "停止接收";
+                    Lang.Set(btnReceive, "停止接收");
                 }
                 else
-                    MessageBox.Show("请打开串口!");
+                    Lang.MsgBox("请打开串口!");
             }
             else
             {
@@ -1405,7 +1406,7 @@ namespace WindowsFormsApplication1
                         catch (Exception ex) { MsgErroeLog.WriteLog("接收线程 Join 异常:" + ex.Message); }
                     });
                 }
-                btnReceive.Text = "接收数据";
+                Lang.Set(btnReceive, "接收数据");
             }
         }
         private void testdelegate()
@@ -1607,7 +1608,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception)
             {
-                //MessageBox.Show("输入错误: " + strData, "错误");
+                //Lang.MsgBox("输入错误: " + strData, "错误");
             }
             return dData;
         }
@@ -1795,7 +1796,7 @@ namespace WindowsFormsApplication1
                 // ch:v1.3.51 ⑥ 决策注释：不回滚 _schemes——store 与界面本就"编辑即时生效"（面板 TextChanged 已实时同步），
                 //   回滚反而造成"界面显示 A、内存表 B"的三方不一致；ini 半写以"重新保存"收敛（下方提示已引导）。
                 MsgErroeLog.WriteLog("串口/方案配置保存失败:" + ex);
-                MessageBox.Show("配置未完整保存：" + ex.Message + "\r\n\r\n部分键可能已写入，请确认 test.ini 未被占用/只读后重新保存。",
+                Lang.MsgBox("配置未完整保存：" + ex.Message + "\r\n\r\n部分键可能已写入，请确认 test.ini 未被占用/只读后重新保存。",
                     "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -1817,7 +1818,7 @@ namespace WindowsFormsApplication1
             wdini.WriteString("serial", "xie", numericUpDown18.Value.ToString());
             wdini.WriteString("serial", "du", numericUpDown1.Value.ToString()); // ch:R43 P1-8 原误写成写地址 NUD18，重启后读地址被覆盖
             // 协议项只有「无协议 / modbus-RTU」两种，保存前归一化，避免手输的下划线/大小写写进 ini
-            serial_xieyi = comboBox5.Text == "modbus-RTU" ? "modbus-RTU" : "无协议";
+            serial_xieyi = Lang.ComboValue(comboBox5) == "modbus-RTU" ? "modbus-RTU" : "无协议";
             wdini.WriteString("serial", "xieyi", serial_xieyi);
             for (int i = 0; i < schemeRows.Count; i++)
             {
@@ -1866,7 +1867,7 @@ namespace WindowsFormsApplication1
 
         private void Form3_FormClosing_1(object sender, FormClosingEventArgs e)
         {
-            if (MessageBox.Show("将要关闭检测，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
+            if (Lang.MsgBox("将要关闭检测，是否继续？", "询问", MessageBoxButtons.YesNo) == DialogResult.Yes)
             {
                 // Application.Exit();
                 e.Cancel = true;
@@ -2515,7 +2516,7 @@ namespace WindowsFormsApplication1
         private void comboBox5_SelectedIndexChanged(object sender, EventArgs e)
         {
             // ch:R46 统一使用设计器里的 "modbus-RTU"（连字符）；旧配置的 "modbus_RTU" 在装载时已归一化。
-            serial_xieyi = comboBox5.Text == "modbus-RTU" ? "modbus-RTU" : "无协议";
+            serial_xieyi = Lang.ComboValue(comboBox5) == "modbus-RTU" ? "modbus-RTU" : "无协议";
         }
 
         private void comboBox2_SelectedIndexChanged(object sender, EventArgs e)

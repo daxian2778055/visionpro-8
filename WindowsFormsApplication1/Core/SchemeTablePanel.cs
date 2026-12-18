@@ -27,6 +27,8 @@ namespace WindowsFormsApplication1
         private readonly Label _lblInfo;
         private bool _suppress;
         private bool _browsing;
+        private List<string[]> _lastInfoRows; // ch:v1.3.72 语言切换后按当前行数重建底部提示
+        private readonly EventHandler _langHandler;
 
         public SchemeTablePanel(SchemeStore store, TextBox[] zifuBoxes, TextBox[] pathBoxes)
         {
@@ -96,7 +98,7 @@ namespace WindowsFormsApplication1
             _btnSave.Text = "保存方案表到配置";
             _btnSave.Width = 130;
             _btnSave.BackColor = Color.FromArgb(223, 240, 223);
-            _btnSave.Click += delegate { var h = SaveRequested; if (h != null) h(); else MessageBox.Show("宿主窗体未接保存逻辑。", "保存方案表", MessageBoxButtons.OK, MessageBoxIcon.Warning); };
+            _btnSave.Click += delegate { var h = SaveRequested; if (h != null) h(); else Lang.MsgBox("宿主窗体未接保存逻辑。", "保存方案表", MessageBoxButtons.OK, MessageBoxIcon.Warning); };
             _lblInfo = new Label();
             _lblInfo.AutoSize = true;
             _lblInfo.TextAlign = ContentAlignment.MiddleLeft;
@@ -117,6 +119,11 @@ namespace WindowsFormsApplication1
             }
 
             SyncAllFromStore();
+            // ch:v1.3.72 挂接全局语言：表头/按钮/提示语随语言切换；切换后重建动态提示
+            _langHandler = delegate { if (_lastInfoRows != null) UpdateInfo(_lastInfoRows); };
+            Lang.LanguageChanged += _langHandler;
+            Disposed += delegate { Lang.LanguageChanged -= _langHandler; };
+            Lang.Attach(this);
         }
 
         /// <summary>ini 装载后外部改动了 store 时调用：网格与 8 文本框按 store 全量刷新。</summary>
@@ -155,7 +162,7 @@ namespace WindowsFormsApplication1
             DataGridViewRow row = _grid.CurrentRow;
             if (row == null || row.Index < 0 || row.IsNewRow)
             {
-                MessageBox.Show("请先选中要设置路径的方案行。", "选择 vpp", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Lang.MsgBox("请先选中要设置路径的方案行。", "选择 vpp", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             BrowseIntoCell(1, row.Index);
@@ -239,7 +246,7 @@ namespace WindowsFormsApplication1
             List<string[]> rows = ReadGridRows();
             if (rows.Count >= SchemeStore.MaxSchemes)
             {
-                MessageBox.Show("方案数已达上限 " + SchemeStore.MaxSchemes + " 行。", "方案表", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Lang.MsgBox(Lang.F("方案数已达上限 {0} 行。", SchemeStore.MaxSchemes), "方案表", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             rows.Add(new string[] { "", "" });
@@ -345,7 +352,9 @@ namespace WindowsFormsApplication1
         private void UpdateInfo(List<string[]> rows)
         {
             // ch:R14 旧"切换"区文本框已隐藏，本表为唯一编辑入口；提示语同步改口径
-            _lblInfo.Text = "有效方案 " + rows.Count + " / 上限 " + SchemeStore.MaxSchemes + " 行（双击路径列可选 vpp；编辑即时生效，保存写入配置）";
+            _lastInfoRows = rows;
+            Lang.SetF(_lblInfo, "有效方案 {0} / 上限 {1} 行（双击路径列可选 vpp；编辑即时生效，保存写入配置）",
+                rows.Count, SchemeStore.MaxSchemes);
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿using demo;
+using demo;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -37,10 +37,12 @@ namespace WindowsFormsApplication1
             comboBox1.Items.Add(wdini.ReadString("userName", "user2", "空"));
             code1 = wdini.ReadString("userCode", "code1", "空");
             code2 = wdini.ReadString("userCode", "code2", "空");
+            Lang.Attach(this); // ch:v1.3.72 用户名项加载完成后挂接全局语言（用户名显示可中英切换，登录逻辑仍用中文原值）
         }
 
         private void button2_Click(object sender, EventArgs e)
         {
+            comboBox1.SelectedIndex = -1;
             comboBox1.Text = "";
             textBox1.Text = "";
             this.textBox1.Focus();
@@ -48,17 +50,17 @@ namespace WindowsFormsApplication1
 
         private void button1_Click(object sender, EventArgs e)
         {
-            if(comboBox1.Text=="")
+            if(string.IsNullOrEmpty(Lang.ComboValue(comboBox1)))
             {
-                MessageBox.Show("请选择有效的用户名！", "提示",MessageBoxButtons.OK,MessageBoxIcon.Exclamation);
+                Lang.MsgBox("请选择有效的用户名！", "提示",MessageBoxButtons.OK,MessageBoxIcon.Exclamation);
             }
-            if(comboBox1.Text=="厂家")
+            if(Lang.ComboValue(comboBox1)=="厂家")
             {
                 // ch:密码从 test.ini [password] 读取，默认 Abc1234，可现场修改
                 if(textBox1.Text == wdini.ReadString("password", "factory", "Abc1234").Replace("\0", ""))
                 {
                     textBox1.Clear();
-                    MessageBox.Show("厂家登录成功!");
+                    Lang.MsgBox("厂家登录成功!");
                     mark = 1;
                     mark1 = 1;
                     timewatch.Reset();
@@ -69,10 +71,10 @@ namespace WindowsFormsApplication1
                     mark1 = 0;
                     textBox1.Clear();
                     this.textBox1.Focus();
-                    MessageBox.Show("密码不正确!");
+                    Lang.MsgBox("密码不正确!");
                 }
             }
-            if(comboBox1.Text=="操作工")
+            if(Lang.ComboValue(comboBox1)=="操作工")
             {
                 // ch:密码从 test.ini [password] 读取，默认 123456，可现场修改
                 if(textBox1.Text == wdini.ReadString("password", "operator", "123456").Replace("\0", ""))
@@ -82,14 +84,14 @@ namespace WindowsFormsApplication1
                     timewatch.Reset();
                     timewatch.Start();
                     textBox1.Clear();
-                    MessageBox.Show("操作工登录成功!");
+                    Lang.MsgBox("操作工登录成功!");
                 }
                 else
                 {
                     mark1 = 0;
                     textBox1.Clear();
                     this.textBox1.Focus();
-                    MessageBox.Show("密码不正确!");
+                    Lang.MsgBox("密码不正确!");
                 }
             }
         }
@@ -98,15 +100,15 @@ namespace WindowsFormsApplication1
         {
             if(mark1==1&&mark==1)
             {
-                label4.Text = "厂家";
+                Lang.Set(label4, "厂家");
             }
             if(mark1==0&&mark==1)
             {
-                label4.Text = "操作工";
+                Lang.Set(label4, "操作工");
             }
             if(mark==0)
             {
-                label4.Text = "未登录";
+                Lang.Set(label4, "未登录");
             }
             if (mark == 1)
             {
@@ -143,7 +145,7 @@ namespace WindowsFormsApplication1
         {
             if (e.KeyChar == 13)
             {
-                if (label4.Text == "厂家")
+                if (Lang.Is(label4, "厂家"))
                 {
                     this.Visible = false;
                 }

@@ -30,18 +30,9 @@ namespace WindowsFormsApplication1.DemoControl
 
         private void UserControlHead_Load( object sender, EventArgs e )
         {
-            if (Program.Language == 1)
-            {
-                label2.Text = "博客地址：";
-                label4.Text = "使用协议：";
-                label20.Text = "作者：Richard Hu";
-            }
-            else
-            {
-                label2.Text = "Blogs:";
-                label4.Text = "Protocols:";
-                label20.Text = "Author:Richard Hu";
-            }
+            // ch:v1.3.72 语言统一由 Lang 管理（不再按 Program.Language 写死中/英文，避免切换回中文无法还原）
+            Lang.Set(label2, "博客地址：");
+            Lang.Set(label4, "使用协议：");
 
             label20.Text = "Version: V" + HslCommunication.BasicFramework.SoftBasic.FrameworkVersion.ToString( );
 

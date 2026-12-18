@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -20,15 +20,7 @@ namespace WindowsFormsApplication1.DemoControl
 
         private void UserControlCurve_Load( object sender, EventArgs e )
         {
-            if (Program.Language == 2)
-            {
-                groupBox5.Text = "Timed reading, curve display";
-                label15.Text = "Address:";
-                label18.Text = "Interval";
-                button27.Text = "Start";
-                label17.Text = "This assumes that the type of data is determined for short:";
-            }
-
+            // ch:v1.3.72 语言统一由 Lang 管理（控件文案由 Lang.Attach/词典翻译，支持来回切换）
             userCurve1.SetLeftCurve( "A", new float[0], Color.Tomato );
         }
 
@@ -48,16 +40,16 @@ namespace WindowsFormsApplication1.DemoControl
             {
                 if (!int.TryParse( textBox14.Text, out timeSleep ))
                 {
-                    MessageBox.Show( "Time input wrong！" );
+                    Lang.MsgBox( "Time input wrong！" );
                     return;
                 }
                 if (timeSleep <= 0)
                 {
                     // ch:P2-19 间隔必须为正整数：原实现 0 会高频空转、-1 无限等待、-2 触发未处理 Sleep 异常
-                    MessageBox.Show( "间隔必须为正整数！" );
+                    Lang.MsgBox( "间隔必须为正整数！" );
                     return;
                 }
-                button27.Text = "Stop";
+                Lang.Set(button27, "停止");
                 isThreadRun = true;
                 int myGen = ++_threadGeneration; // ch:P2-new 递增代际；旧线程醒来检测代际不符立即退出
                 thread = new Thread( new ThreadStart( delegate { ThreadReadServer( myGen ); } ) ); // ch:P2-new 显式 ThreadStart 消除 CS0121 二义性
@@ -66,7 +58,7 @@ namespace WindowsFormsApplication1.DemoControl
             }
             else
             {
-                button27.Text = "Start";
+                Lang.Set(button27, "开始");
                 isThreadRun = false;
             }
         }

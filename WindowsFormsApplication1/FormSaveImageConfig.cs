@@ -66,7 +66,7 @@ namespace WindowsFormsApplication1
                 ? new List<CommChannelInfo>()
                 : new List<CommChannelInfo>(commChannels);
 
-            Text = "存图设置";
+            Text = Lang.T("存图设置");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = false;
@@ -81,12 +81,13 @@ namespace WindowsFormsApplication1
             BuildCodeChoices();
             BuildUi();
             LoadToUi();
+            Lang.Attach(this); // ch:v1.3.72 挂接全局语言（已按当前语言构建的界面保持同步）
         }
 
         private void BuildCodeChoices()
         {
             _codeChoices.Clear();
-            string defaultDisplay = CommChannelInfo.FormatDisplay(CommChannelInfo.ProtocolFollowTrigger, "");
+            string defaultDisplay = Lang.T(CommChannelInfo.FormatDisplay(CommChannelInfo.ProtocolFollowTrigger, ""));
             _codeChoices.Add(new CodeSourceChoice(CommChannelInfo.ProtocolFollowTrigger, "", defaultDisplay));
 
             // ch:枚举通讯页当前全部通道键（带协议前缀），同协议同名只保留一项
@@ -116,13 +117,12 @@ namespace WindowsFormsApplication1
                 if (c == null || !c.HasProductCodeSource) continue;
                 if (FindChoice(c.ProductCodeProtocol, c.ProductCodeChannel) != null) continue;
 
-                string baseDisplay = CommChannelInfo.FormatDisplay(c.ProductCodeProtocol, c.ProductCodeChannel);
-                string display = baseDisplay + "（当前通讯页未定义）";
+                string baseDisplay = Lang.T(CommChannelInfo.FormatDisplay(c.ProductCodeProtocol, c.ProductCodeChannel));
+                string display = baseDisplay + Lang.T("（当前通讯页未定义）");
                 int suffix = 2;
                 while (FindChoiceByDisplay(display) != null && suffix < 100)
                 {
-                    display = baseDisplay + "（当前通讯页未定义 #"
-                        + suffix.ToString(CultureInfo.InvariantCulture) + "）";
+                    display = baseDisplay + Lang.F("（当前通讯页未定义 #{0}）", suffix);
                     suffix++;
                 }
                 _codeChoices.Add(new CodeSourceChoice(c.ProductCodeProtocol, (c.ProductCodeChannel ?? "").Trim(), display));
@@ -192,7 +192,7 @@ namespace WindowsFormsApplication1
         private GroupBox BuildBasicGroup()
         {
             GroupBox gb = new GroupBox();
-            gb.Text = "基本设置";
+            gb.Text = Lang.T("基本设置");
             gb.Dock = DockStyle.Fill;
             gb.ForeColor = TextMain;
             gb.Padding = new Padding(12, 6, 12, 6);
@@ -212,31 +212,31 @@ namespace WindowsFormsApplication1
             tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             gb.Controls.Add(tlp);
 
-            _cbEnable.Text = "启用定制存图";
+            _cbEnable.Text = Lang.T("启用定制存图");
             _cbEnable.AutoSize = true;
             _cbEnable.Font = new Font(Font, FontStyle.Bold);
             _cbEnable.Margin = new Padding(0, 6, 0, 0);
             tlp.Controls.Add(_cbEnable, 0, 0);
             tlp.SetColumnSpan(_cbEnable, 4);
 
-            tlp.Controls.Add(MakeLabel("根目录："), 0, 1);
+            tlp.Controls.Add(MakeLabel(Lang.T("根目录：")), 0, 1);
             _tbRoot.Dock = DockStyle.Fill;
             _tbRoot.Margin = new Padding(0, 4, 8, 4);
             tlp.Controls.Add(_tbRoot, 1, 1);
 
-            Button btnBrowse = MakeButton("浏览...", false);
+            Button btnBrowse = MakeButton(Lang.T("浏览..."), false);
             btnBrowse.Margin = new Padding(0, 3, 8, 3);
             btnBrowse.Dock = DockStyle.Fill;
             btnBrowse.Click += OnBrowse;
             tlp.Controls.Add(btnBrowse, 2, 1);
 
-            Button btnOpenRoot = MakeButton("打开目录", false);
+            Button btnOpenRoot = MakeButton(Lang.T("打开目录"), false);
             btnOpenRoot.Margin = new Padding(0, 3, 0, 3);
             btnOpenRoot.Dock = DockStyle.Fill;
             btnOpenRoot.Click += OnOpenRoot;
             tlp.Controls.Add(btnOpenRoot, 3, 1);
 
-            tlp.Controls.Add(MakeLabel("日期格式："), 0, 2);
+            tlp.Controls.Add(MakeLabel(Lang.T("日期格式：")), 0, 2);
 
             Panel pDate = new Panel();
             pDate.Dock = DockStyle.Fill;
@@ -244,13 +244,13 @@ namespace WindowsFormsApplication1
             _tbDate.Location = new Point(0, 5);
             _tbDate.Width = 150;
             pDate.Controls.Add(_tbDate);
-            Label lblDateHint = MakeHint("例：yyyy-MM-dd（也可 yyyyMMdd，每天自动一个文件夹）");
+            Label lblDateHint = MakeHint(Lang.T("例：yyyy-MM-dd（也可 yyyyMMdd，每天自动一个文件夹）"));
             lblDateHint.Location = new Point(160, 8);
             pDate.Controls.Add(lblDateHint);
             tlp.Controls.Add(pDate, 1, 2);
             tlp.SetColumnSpan(pDate, 3);
 
-            tlp.Controls.Add(MakeLabel("图片格式："), 0, 3);
+            tlp.Controls.Add(MakeLabel(Lang.T("图片格式：")), 0, 3);
 
             Panel pFormat = new Panel();
             pFormat.Dock = DockStyle.Fill;
@@ -267,7 +267,7 @@ namespace WindowsFormsApplication1
             };
             pFormat.Controls.Add(_cbFormat);
 
-            Label lblQuality = MakeHint("JPG 质量：");
+            Label lblQuality = MakeHint(Lang.T("JPG 质量："));
             lblQuality.Location = new Point(104, 8);
             pFormat.Controls.Add(lblQuality);
 
@@ -278,14 +278,14 @@ namespace WindowsFormsApplication1
             _nudQuality.Increment = 5;
             pFormat.Controls.Add(_nudQuality);
 
-            Label lblQualityHint = MakeHint("（50-100，仅 JPG 生效）");
+            Label lblQualityHint = MakeHint(Lang.T("（50-100，仅 JPG 生效）"));
             lblQualityHint.Location = new Point(246, 8);
             pFormat.Controls.Add(lblQualityHint);
             tlp.Controls.Add(pFormat, 1, 3);
             tlp.SetColumnSpan(pFormat, 3);
 
             // ch:保留天数：每次启动软件后台清理更早的“日期”文件夹（0=不删）
-            tlp.Controls.Add(MakeLabel("保存天数："), 0, 4);
+            tlp.Controls.Add(MakeLabel(Lang.T("保存天数：")), 0, 4);
 
             Panel pKeep = new Panel();
             pKeep.Dock = DockStyle.Fill;
@@ -297,11 +297,11 @@ namespace WindowsFormsApplication1
             _nudKeepDays.Value = 30;
             pKeep.Controls.Add(_nudKeepDays);
 
-            Label lblKeepUnit = MakeHint("天（0 = 不自动删除）");
+            Label lblKeepUnit = MakeHint(Lang.T("天（0 = 不自动删除）"));
             lblKeepUnit.Location = new Point(98, 8);
             pKeep.Controls.Add(lblKeepUnit);
 
-            Label lblKeepHint = MakeHint("每次启动软件清理更早的“日期”文件夹及其中的图片，仅启用定制存图时生效");
+            Label lblKeepHint = MakeHint(Lang.T("每次启动软件清理更早的“日期”文件夹及其中的图片，仅启用定制存图时生效"));
             lblKeepHint.Location = new Point(238, 8);
             pKeep.Controls.Add(lblKeepHint);
             tlp.Controls.Add(pKeep, 1, 4);
@@ -313,7 +313,7 @@ namespace WindowsFormsApplication1
         private GroupBox BuildCameraGroup()
         {
             GroupBox gb = new GroupBox();
-            gb.Text = "相机配置";
+            gb.Text = Lang.T("相机配置");
             gb.Dock = DockStyle.Fill;
             gb.ForeColor = TextMain;
             gb.Padding = new Padding(12, 6, 12, 10);
@@ -333,7 +333,7 @@ namespace WindowsFormsApplication1
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             tlp.Controls.Add(bar, 0, 0);
 
-            Label lblCamHint = MakeHint("勾选要存图的相机；存图目录填同一个名字 = 合并到同一文件夹");
+            Label lblCamHint = MakeHint(Lang.T("勾选要存图的相机；存图目录填同一个名字 = 合并到同一文件夹"));
             lblCamHint.Anchor = AnchorStyles.Left;
             lblCamHint.Margin = new Padding(0, 9, 0, 0);
             bar.Controls.Add(lblCamHint, 0, 0);
@@ -345,21 +345,21 @@ namespace WindowsFormsApplication1
             tools.WrapContents = false;
             tools.Margin = new Padding(0);
 
-            Button btnEnableAll = MakeButton("全部启用", false);
+            Button btnEnableAll = MakeButton(Lang.T("全部启用"), false);
             btnEnableAll.Width = 88;
             btnEnableAll.Height = 26;
             btnEnableAll.Margin = new Padding(0, 4, 6, 0);
             btnEnableAll.Click += delegate { SetAllEnabled(true); };
             tools.Controls.Add(btnEnableAll);
 
-            Button btnDisableAll = MakeButton("全部停用", false);
+            Button btnDisableAll = MakeButton(Lang.T("全部停用"), false);
             btnDisableAll.Width = 88;
             btnDisableAll.Height = 26;
             btnDisableAll.Margin = new Padding(0, 4, 6, 0);
             btnDisableAll.Click += delegate { SetAllEnabled(false); };
             tools.Controls.Add(btnDisableAll);
 
-            Button btnApplyDir = MakeButton("目录应用到全部", false);
+            Button btnApplyDir = MakeButton(Lang.T("目录应用到全部"), false);
             btnApplyDir.Width = 120;
             btnApplyDir.Height = 26;
             btnApplyDir.Margin = new Padding(0, 4, 0, 0);
@@ -413,14 +413,14 @@ namespace WindowsFormsApplication1
             _grid.AlternatingRowsDefaultCellStyle.BackColor = GridAltBack;
 
             DataGridViewCheckBoxColumn colEnabled = new DataGridViewCheckBoxColumn();
-            colEnabled.HeaderText = "启用";
+            colEnabled.HeaderText = Lang.T("启用");
             colEnabled.FillWeight = 7;
             colEnabled.MinimumWidth = 52;
             colEnabled.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             _grid.Columns.Add(colEnabled);
 
             DataGridViewTextBoxColumn colCam = new DataGridViewTextBoxColumn();
-            colCam.HeaderText = "相机";
+            colCam.HeaderText = Lang.T("相机");
             colCam.FillWeight = 7;
             colCam.MinimumWidth = 64;
             colCam.ReadOnly = true;
@@ -429,24 +429,24 @@ namespace WindowsFormsApplication1
             _grid.Columns.Add(colCam);
 
             DataGridViewTextBoxColumn colDir = new DataGridViewTextBoxColumn();
-            colDir.HeaderText = "存图目录";
-            colDir.ToolTipText = "根目录下的第一层目录，可留空；多台相机填同一个名字 = 合并到同一文件夹";
+            colDir.HeaderText = Lang.T("存图目录");
+            colDir.ToolTipText = Lang.T("根目录下的第一层目录，可留空；多台相机填同一个名字 = 合并到同一文件夹");
             colDir.FillWeight = 20;
             colDir.MinimumWidth = 130;
             _grid.Columns.Add(colDir);
 
             DataGridViewTextBoxColumn colName = new DataGridViewTextBoxColumn();
-            colName.HeaderText = "存图名称（不含扩展名）";
-            colName.ToolTipText = "支持 {相机} {序号} {日期} {时间} {文件夹}；留空自动用 相机N";
+            colName.HeaderText = Lang.T("存图名称（不含扩展名）");
+            colName.ToolTipText = Lang.T("支持 {相机} {序号} {日期} {时间} {文件夹}；留空自动用 相机N");
             colName.FillWeight = 30;
             colName.MinimumWidth = 170;
             _grid.Columns.Add(colName);
 
             // ch:v1.3.70 产品编号来源：枚举三个通讯页可配置的全部通道键，触发存图时取该通道实时值作为产品编码
             DataGridViewComboBoxColumn colCodeSource = new DataGridViewComboBoxColumn();
-            colCodeSource.HeaderText = "产品编号来源";
-            colCodeSource.ToolTipText = "存图目录用的产品编码取哪个通讯通道的实时值；默认“跟随触发值”= 字符串触发用触发串、其余用 triggerZifu。"
-                + "通道未连接/读取失败/过期/为空时跳过本帧存图并记日志";
+            colCodeSource.HeaderText = Lang.T("产品编号来源");
+            colCodeSource.ToolTipText = Lang.T("存图目录用的产品编码取哪个通讯通道的实时值；默认“跟随触发值”= 字符串触发用触发串、其余用 triggerZifu。"
+                + "通道未连接/读取失败/过期/为空时跳过本帧存图并记日志");
             colCodeSource.FlatStyle = FlatStyle.Flat;
             colCodeSource.FillWeight = 25;
             colCodeSource.MinimumWidth = 150;
@@ -456,8 +456,8 @@ namespace WindowsFormsApplication1
             _grid.Columns.Add(colCodeSource);
 
             DataGridViewTextBoxColumn colSlots = new DataGridViewTextBoxColumn();
-            colSlots.HeaderText = "每产品张数";
-            colSlots.ToolTipText = "同一相机在同一产品文件夹里的循环槽位数：内壁/外壁填 3，顶部/底部填 1";
+            colSlots.HeaderText = Lang.T("每产品张数");
+            colSlots.ToolTipText = Lang.T("同一相机在同一产品文件夹里的循环槽位数：内壁/外壁填 3，顶部/底部填 1");
             colSlots.FillWeight = 10;
             colSlots.MinimumWidth = 96;
             colSlots.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -489,7 +489,7 @@ namespace WindowsFormsApplication1
             tlp.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             Label lblPreview = new Label();
-            lblPreview.Text = "预览：";
+            lblPreview.Text = Lang.T("预览：");
             lblPreview.Dock = DockStyle.Fill;
             lblPreview.TextAlign = ContentAlignment.MiddleLeft;
             lblPreview.ForeColor = TextSub;
@@ -513,7 +513,7 @@ namespace WindowsFormsApplication1
             tlp.Controls.Add(buttons, 0, 1);
             tlp.SetColumnSpan(buttons, 2);
 
-            _btnSave.Text = "保存";
+            _btnSave.Text = Lang.T("保存");
             _btnSave.Width = 104;
             _btnSave.Height = 32;
             _btnSave.FlatStyle = FlatStyle.Flat;
@@ -528,7 +528,7 @@ namespace WindowsFormsApplication1
             _btnSave.MouseLeave += delegate { _btnSave.BackColor = Accent; };
             buttons.Controls.Add(_btnSave);
 
-            _btnCancel.Text = "取消";
+            _btnCancel.Text = Lang.T("取消");
             _btnCancel.Width = 104;
             _btnCancel.Height = 32;
             _btnCancel.FlatStyle = FlatStyle.Flat;
@@ -541,12 +541,12 @@ namespace WindowsFormsApplication1
             buttons.Controls.Add(_btnCancel);
 
             ToolTip tip = new ToolTip();
-            tip.SetToolTip(_cbEnable, "关闭时完全不影响现有存图逻辑；开启后按本窗口的目录/名称存图");
-            tip.SetToolTip(_tbRoot, "示例：E:\\fuNok");
-            tip.SetToolTip(_tbDate, "日期文件夹格式，默认 yyyy-MM-dd");
-            tip.SetToolTip(_nudKeepDays, "保留天数：每次启动软件删除更早的“日期”文件夹及其图片；0 = 不自动删除");
-            tip.SetToolTip(_grid, "勾选启用；存图目录留空表示不增加这一层；每产品张数=同一相机的循环槽位数");
-            tip.SetToolTip(_btnSave, "保存到 code.ini 并立即生效");
+            tip.SetToolTip(_cbEnable, Lang.T("关闭时完全不影响现有存图逻辑；开启后按本窗口的目录/名称存图"));
+            tip.SetToolTip(_tbRoot, Lang.T("示例：E:\\fuNok"));
+            tip.SetToolTip(_tbDate, Lang.T("日期文件夹格式，默认 yyyy-MM-dd"));
+            tip.SetToolTip(_nudKeepDays, Lang.T("保留天数：每次启动软件删除更早的“日期”文件夹及其图片；0 = 不自动删除"));
+            tip.SetToolTip(_grid, Lang.T("勾选启用；存图目录留空表示不增加这一层；每产品张数=同一相机的循环槽位数"));
+            tip.SetToolTip(_btnSave, Lang.T("保存到 code.ini 并立即生效"));
 
             return tlp;
         }
@@ -613,7 +613,7 @@ namespace WindowsFormsApplication1
                     if (name.Length == 0) name = "相机" + (i + 1).ToString(CultureInfo.InvariantCulture);
                     _grid.Rows.Add(
                         c.Enabled,
-                        "相机" + (i + 1).ToString(CultureInfo.InvariantCulture),
+                        Lang.F("相机{0}", i + 1),
                         c.Folder ?? "",
                         name,
                         ResolveChoiceDisplay(c.ProductCodeProtocol, c.ProductCodeChannel),
@@ -644,11 +644,10 @@ namespace WindowsFormsApplication1
             if (src < 0 || src >= _grid.Rows.Count) return;
             _grid.EndEdit();
             string dir = Convert.ToString(_grid.Rows[src].Cells[2].Value, CultureInfo.InvariantCulture) ?? "";
-            if (MessageBox.Show(this,
-                "把相机" + (src + 1).ToString(CultureInfo.InvariantCulture) + " 的存图目录“" + dir
-                + "”应用到全部 " + _grid.Rows.Count.ToString(CultureInfo.InvariantCulture) + " 台相机？\r\n"
-                + "（留空表示不增加这一层）",
-                "存图设置", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (Lang.MsgBox(this,
+                Lang.F("把相机{0} 的存图目录“{1}”应用到全部 {2} 台相机？\r\n（留空表示不增加这一层）",
+                    src + 1, dir, _grid.Rows.Count),
+                Lang.T("存图设置"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             for (int i = 0; i < _grid.Rows.Count; i++)
                 _grid.Rows[i].Cells[2].Value = dir;
@@ -659,7 +658,7 @@ namespace WindowsFormsApplication1
         {
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "选择存图根目录（其下自动按 相机目录\\日期\\触发字符串 建子文件夹）";
+                dlg.Description = Lang.T("选择存图根目录（其下自动按 相机目录\\日期\\触发字符串 建子文件夹）");
                 string cur = (_tbRoot.Text ?? "").Trim();
                 if (cur.Length > 0 && Directory.Exists(cur))
                     dlg.SelectedPath = cur;
@@ -675,7 +674,7 @@ namespace WindowsFormsApplication1
                 string root = (_tbRoot.Text ?? "").Trim();
                 if (root.Length == 0 || !Directory.Exists(root))
                 {
-                    MessageBox.Show(this, "根目录不存在，请先选择或创建。", "存图设置",
+                    Lang.MsgBox(this, "根目录不存在，请先选择或创建。", "存图设置",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
@@ -683,7 +682,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "打开目录失败：" + ex.Message, "存图设置",
+                Lang.MsgBox(this, "打开目录失败：" + ex.Message, "存图设置",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -729,7 +728,7 @@ namespace WindowsFormsApplication1
                 string folder = SaveImageSettingsStore.BuildFolderPath(root, dateFormat, "产品编号", now, cam.Folder);
                 if (folder.Length == 0)
                 {
-                    _txtPreview.Text = "请先填写根目录";
+                    _txtPreview.Text = Lang.T("请先填写根目录");
                     return;
                 }
                 string name = SaveImageSettingsStore.RenderFileName(cam, rowIndex + 1, "产品编号", now, 1);
@@ -738,7 +737,7 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                _txtPreview.Text = "预览失败：" + ex.Message;
+                _txtPreview.Text = Lang.T("预览失败：") + ex.Message;
             }
         }
 
@@ -784,7 +783,7 @@ namespace WindowsFormsApplication1
                 string rootDrive = Path.GetPathRoot(rootFull);
                 if (!string.IsNullOrEmpty(rootDrive) && !Directory.Exists(rootDrive))
                 {
-                    Warn("根目录所在磁盘/共享不存在：" + rootDrive, _tbRoot);
+                    Warn(Lang.F("根目录所在磁盘/共享不存在：{0}", rootDrive), _tbRoot);
                     return;
                 }
                 string dateFormat = (_tbDate.Text ?? "").Trim();
@@ -822,8 +821,7 @@ namespace WindowsFormsApplication1
                     if (!int.TryParse(slotsText, NumberStyles.Integer, CultureInfo.InvariantCulture, out slots)
                         || slots < 1 || slots > SaveImageSettings.MaxSlots)
                     {
-                        Warn("相机" + (i + 1).ToString(CultureInfo.InvariantCulture) + " 的每产品张数必须是 1-"
-                            + SaveImageSettings.MaxSlots.ToString(CultureInfo.InvariantCulture) + " 的整数。", _grid);
+                        Warn(Lang.F("相机{0} 的每产品张数必须是 1-{1} 的整数。", i + 1, SaveImageSettings.MaxSlots), _grid);
                         _grid.CurrentCell = _grid.Rows[i].Cells[5];
                         return;
                     }
@@ -859,14 +857,14 @@ namespace WindowsFormsApplication1
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "保存存图设置失败：" + ex.Message, "存图设置",
+                Lang.MsgBox(this, "保存存图设置失败：" + ex.Message, "存图设置",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
         private void Warn(string text, Control focus)
         {
-            MessageBox.Show(this, text, "存图设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Lang.MsgBox(this, text, "存图设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
             if (focus != null) focus.Focus();
         }
 
