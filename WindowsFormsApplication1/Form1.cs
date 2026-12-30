@@ -518,7 +518,7 @@ namespace WindowsFormsApplication1
                 cbOutputCountMode = new ComboBox();
                 cbOutputCountMode.DropDownStyle = ComboBoxStyle.DropDownList;
                 cbOutputCountMode.FormattingEnabled = true;
-                cbOutputCountMode.Location = new Point(77, 415);
+                cbOutputCountMode.Location = new Point(110, 415);
                 cbOutputCountMode.Name = "cbOutputCountMode";
                 cbOutputCountMode.Size = new Size(160, 20);
                 cbOutputCountMode.Items.AddRange(new object[] { "单输出", "双输出" });

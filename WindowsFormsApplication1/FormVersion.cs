@@ -10,13 +10,14 @@ namespace WindowsFormsApplication1
     public partial class FormVersion : Form
     {
         // 当前版本（与推送仓库的 git tag 一一对应）：语义化版本 + 发布日期
-        public const string AppVersion = "1.3.73";
+        public const string AppVersion = "1.3.74";
         public const string AppVersionDate = "2026-12-18";
         public const string AppRepoName = "正泰 VP八相机连续海康（M4 - 加密）";
 
         // 版本时间线：与仓库 git tag 一一对应（新版本在最前）
         private static readonly string[] VersionTimeline = new string[] 
         {
+            "v1.3.74  2026-12-30  中英文界面文本防遮挡自适应：Lang 新增 FitControlText，对 Label/LinkLabel/Button/CheckBox/RadioButton 按同级控件可用宽度与容器边界自动收缩字号（原始字体缓存，中英文来回切换不累积缩放，下限 6pt），解决英文译文变长后 AutoSize 标签/复选框向右扩张压住相邻控件的问题；原布局坐标与 ComboBox/TextBox 不变；统计模式下拉右移留出英文标签宽度。",
             "v1.3.73  2026-12-30  新增单输出/双输出统计计数模式：主界面设置页新增“统计模式：单输出/双输出”下拉并持久化 code.ini [camera] output_count_mode（缺键/非法默认单输出，保持旧行为）；双输出模式每次拍照总数 +2，Output（输出1）与 Output1（输出2）各自独立判定，Accept 各计 OK +1、非 Accept 各计 NG +1；主界面检测数/OK/NG/合格率、月度统计 runlog1 与 CSV 记录同步按双产品计数（CSV 仍每次拍照一行，两产品全 OK 才记 OK，否则 NG）；IO/通讯输出与存图判定不变；新增 OutputCountMode 纯逻辑与单测。",
             "v1.3.72  2026-12-18  全局中英文界面本地化：新增 LanguageCatalog（中文原文为键→英文译文词典 + 动态模板规则，纯托管可单测）与 Lang（WinForms 控件树递归本地化/语言切换事件/统一 MsgBox/逻辑值保真下拉框）；语言下拉框由仅翻译顶部 7 个菜单升级为主界面、全部子窗口、菜单、按钮、标签、表头、动态状态/统计/覆盖层与提示框即时中英切换并可来回还原；语言写入 code.ini [ui] language 启动恢复，Fr/Ja 暂按英文兜底；日志/VPP 工具参数名/通道名/方案路径/历史时间线条目等业务数据保持原文，配置读写仍使用中文逻辑值；新增 LocalizationTests 词典完整性/动态规则/占位符单测。",
             "v1.3.71  2026-12-18  触发返回值回写闭环 + 授权误判到期/弹窗修复：①触发 BUG 根因——ModbusTCP/ModbusRTU/Fins 三个通讯窗体把 camera_dic[cam][1]（界面“返回值”）当作“上次读到的值”，触发后把它改成读到的值，且从不把“返回值”(如 0)写回触发寄存器；PLC 写 1 后寄存器一直为 1，本机把 1 当已处理值不再触发，现场表现为“触发寄存器为 1 却不拍照、也不归零”，且未运行(yunxing=false)时轮询侧也会消费触发。②修复——新增 Core.CommTriggerFeedbackState（返回值合法性/动作判定/锁存，纯逻辑直链单测）：int/long/float 触发读到非“返回值”时先派发一次并锁存，再按通道定义（地址/长度/格式）把界面“返回值”回写到触发通道形成闭环（ModbusTCP/RTU 用 HSL Write，Fins 写 D 地址；成功后同步数据监视表格显示），回写失败下轮只重试回写不重复派发，值回到返回值复位锁存；Form1.UI_monitor 每 35ms 把 yunxing 同步到三窗体 triggerArmed，未运行不消费不回写；返回值无效/相机9/相机10/字符串触发保持原逻辑并限频记日志。③授权 BUG——新增 Core.AuthClockGuard：判定式与历史完全一致（到期日>今天 && 起始日<=今天 && 上次运行日<=今天），真到期不宽限；但把“系统时间不可信（年份异常/起始日或上次运行日落到未来）/授权文件暂不可读”单独标记，后台每 2 秒复判最多约 60 秒，通过后自动恢复正常界面（不再停在二维码界面）；Form1_Load 与 daoqi_jiankong 统一走 EvaluateAuth，移除“未读到/读文件异常”阻塞弹窗仅记日志，巡检恢复 dayz==1 界面。④解码写入加固——先校验授权串格式/到期日/系统日期，再写授权文件（默认 C:\\Program Files\\test.ini 无写权限时回退程序目录 test.ini 并在 code.ini [auth] test_ini_path 记录），最后写 code.ini；任一步失败明确报错，不再先破坏 code.ini 再解析。新增 CommTriggerRules/AuthClockGuard 单测。",

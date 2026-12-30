@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -37,7 +38,15 @@ namespace WindowsFormsApplication1
             public string[] Displays;
         }
 
+        private sealed class FontState
+        {
+            public Font OriginalFont;
+        }
+
         private static readonly object Sync = new object();
+        private static readonly ConditionalWeakTable<Control, FontState> FontStates = new ConditionalWeakTable<Control, FontState>();
+        private static readonly Dictionary<string, Font> FittedFonts = new Dictionary<string, Font>();
+        private static readonly object FontCacheSync = new object();
         private static readonly ConditionalWeakTable<object, TextHolder> TextHolders = new ConditionalWeakTable<object, TextHolder>();
         private static readonly ConditionalWeakTable<ComboBox, ComboBinding> ComboBindings = new ConditionalWeakTable<ComboBox, ComboBinding>();
         private static readonly ConditionalWeakTable<CheckedListBox, CheckedListBinding> CheckedListBindings = new ConditionalWeakTable<CheckedListBox, CheckedListBinding>();
@@ -173,6 +182,7 @@ namespace WindowsFormsApplication1
             }
             string next = _english ? enText : zhText;
             if (control.Text != next) control.Text = next;
+            FitControlText(control);
         }
 
         /// <summary>控件当前文案是否等于中文原文或其中/英文译文（用于“显示/隐藏”“顶/底”等状态判断）。</summary>
@@ -332,6 +342,7 @@ namespace WindowsFormsApplication1
                 if (ShouldLocalizeText(control))
                 {
                     ApplyTextObject(control, control.Text, delegate(string t) { control.Text = t; });
+                    FitControlText(control);
                 }
                 if (control.ContextMenuStrip != null)
                 {
@@ -384,6 +395,128 @@ namespace WindowsFormsApplication1
                         holder.Translated = null;
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// ch:v1.3.74 英文文案普遍比中文长，自动按可用宽度收缩单个文本控件的字号，避免 AutoSize 标签/按钮/复选框
+        /// 向右扩张压到相邻控件。原始字体缓存后按当前文案重新计算，中英文来回切换不会累积缩放；字号下限 6pt。
+        /// 只处理 Label/LinkLabel/Button/CheckBox/RadioButton，不改布局坐标、不改 ComboBox/TextBox/GroupBox（避免子控件继承缩放）。
+        /// </summary>
+        private static void FitControlText(Control control)
+        {
+            if (control == null) return;
+            if (!(control is Label || control is LinkLabel || control is ButtonBase)) return;
+            if (control.Parent == null) return;
+            if (control.InvokeRequired) return; // 后台线程只改文案，布局适配留给 UI 线程（语言切换/Apply 时统一执行）
+            try
+            {
+                FontState state;
+                if (!FontStates.TryGetValue(control, out state))
+                {
+                    state = new FontState { OriginalFont = control.Font };
+                    FontStates.Add(control, state);
+                }
+                Font original = state.OriginalFont;
+                if (original == null) return;
+                if (!ReferenceEquals(control.Font, original))
+                    control.Font = original;
+
+                string text = control.Text ?? "";
+                if (text.Length == 0) return;
+
+                bool autoSize = control.AutoSize && (control is Label || control is LinkLabel || control is CheckBox || control is RadioButton);
+                int available = GetAvailableTextWidth(control, autoSize);
+                if (available <= 0) return;
+                int padding = GetTextPadding(control, autoSize);
+                int required = MeasureTextWidth(text, original) + padding;
+                if (required <= available) return;
+
+                const float minSize = 6f;
+                float size = original.SizeInPoints;
+                if (size <= minSize) return;
+                float target = size * ((float)available / required);
+                if (target > size) target = size;
+                if (target < minSize) target = minSize;
+                for (int attempt = 0; attempt < 16; attempt++)
+                {
+                    Font candidate = GetFittedFont(original, target);
+                    if (MeasureTextWidth(text, candidate) + padding <= available || target <= minSize + 0.01f)
+                    {
+                        control.Font = candidate;
+                        return;
+                    }
+                    target -= 0.5f;
+                    if (target < minSize) target = minSize;
+                }
+                control.Font = GetFittedFont(original, minSize);
+            }
+            catch { }
+        }
+
+        private static int GetAvailableTextWidth(Control control, bool autoSize)
+        {
+            if (!autoSize)
+            {
+                int width = control.ClientSize.Width;
+                if (control is CheckBox || control is RadioButton) width -= 18;
+                else if (control is Button) width -= 8;
+                else if (control is Label) width -= 2;
+                return width;
+            }
+            Control parent = control.Parent;
+            if (parent == null) return control.Width;
+            int best = parent.ClientSize.Width - control.Left - 2;
+            for (int i = 0; i < parent.Controls.Count; i++)
+            {
+                Control sibling = parent.Controls[i];
+                if (sibling == null || sibling == control || !sibling.Visible) continue;
+                // 图片框/面板可能是作为背景或容器存在，不作为文本挤压边界，避免误缩覆盖层标签
+                if (sibling is PictureBox || sibling is Panel) continue;
+                if (sibling.Left <= control.Left) continue;
+                if (control.Top < sibling.Bottom && sibling.Top < control.Bottom)
+                {
+                    int gap = sibling.Left - control.Left - 2;
+                    if (gap < best) best = gap;
+                }
+            }
+            return best;
+        }
+
+        private static int GetTextPadding(Control control, bool autoSize)
+        {
+            if (control is CheckBox || control is RadioButton) return autoSize ? 18 : 4;
+            if (control is Button) return 10;
+            return 2;
+        }
+
+        private static int MeasureTextWidth(string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            int max = 0;
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Length == 0) continue;
+                Size size = TextRenderer.MeasureText(lines[i], font, new Size(int.MaxValue, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                if (size.Width > max) max = size.Width;
+            }
+            return max;
+        }
+
+        private static Font GetFittedFont(Font baseFont, float size)
+        {
+            string key = baseFont.FontFamily.Name + "|" + size.ToString("0.00", CultureInfo.InvariantCulture) + "|" + ((int)baseFont.Style) + "|" + baseFont.GdiCharSet;
+            lock (FontCacheSync)
+            {
+                Font cached;
+                if (FittedFonts.TryGetValue(key, out cached)) return cached;
+                Font created;
+                try { created = new Font(baseFont.FontFamily, size, baseFont.Style, GraphicsUnit.Point, baseFont.GdiCharSet); }
+                catch { created = new Font(baseFont.FontFamily, size, baseFont.Style); }
+                FittedFonts[key] = created;
+                return created;
             }
         }
 
