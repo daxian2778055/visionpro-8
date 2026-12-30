@@ -165,10 +165,14 @@ namespace WindowsFormsApplication1
 
         }
 
-        public void WriteDate(int okss, int ng1, string path22)
+        // ch:v1.3.73 okCount/ngCount 改为「本次拍照计入的产品数」：单输出 1/0 或 0/1，双输出 0~2；
+        //   月度统计按产品数累加 OK/NG（每次拍照可能 +2），其余 CSV 格式/型号列逻辑保持不变。
+        public void WriteDate(int okCount, int ngCount, string path22)
         {
             try
             {
+                if (okCount < 0) okCount = 0;
+                if (ngCount < 0) ngCount = 0;
                 string strYear = DateTime.Now.Year.ToString();
                 string strMoth = DateTime.Now.ToString("Y");
                 string str = DateTime.Now.ToString("m");
@@ -193,38 +197,14 @@ namespace WindowsFormsApplication1
 
                     if (strs != null && strs.Length > 4 && strs[0] == str)
                     {
-
-                        if (strs[4].Contains(sOrg))
-                        {
-                            if (okss == 1)
-                            {
-
-                                IOK = int.Parse(strs[2]) + 1;
-                                ING = int.Parse(strs[3]);
-                            }
-                            else
-                            {
-                                IOK = int.Parse(strs[2]);
-                                ING = int.Parse(strs[3]) + 1;
-                            }
-
-                        }
-                        else
-                        {
-                            if (okss == 1)
-                            {
-                                IOK = int.Parse(strs[2]) + 1;
-                                ING = int.Parse(strs[3]);
-                            }
-                            else
-                            {
-                                IOK = int.Parse(strs[2]);
-                                ING = int.Parse(strs[3]) + 1;
-                            }
+                        // ch:v1.3.73 按产品数累加，兼容原单输出调用 (1,0)/(0,1)
+                        IOK = int.Parse(strs[2]) + okCount;
+                        ING = int.Parse(strs[3]) + ngCount;
+                        if (!strs[4].Contains(sOrg))
                             sOrg = strs[4] + sOrg;
-                        }
                         // ch:R3 直接替换最后一行（原为 Seek 定位覆盖），全量重写
-                        string s = str + "," + (IOK + ING) + "," + IOK + "," + ING + "," + sOrg + "," + IOK * 1.0f / (IOK + ING);
+                        int total = IOK + ING;
+                        string s = str + "," + total + "," + IOK + "," + ING + "," + sOrg + "," + (total > 0 ? IOK * 1.0f / total : 0f);
                         if (lines.Count > 0)
                             lines[lines.Count - 1] = s;
                         else
@@ -240,7 +220,8 @@ namespace WindowsFormsApplication1
                             // ch:R11-1 跨月/冷启动新建文件时先补表头（与 CreateCsvPath 同格式），原首条即裸数据行
                             if (lines.Count == 0)
                                 lines.Add("日期,总量,OK,NG,型号,合格率");
-                            string s = str + "," + (okss + ng1) + "," + okss + "," + ng1 + "," + sOrg + "," + okss * 1.0f / (okss + ng1);
+                            int total = okCount + ngCount;
+                            string s = str + "," + total + "," + okCount + "," + ngCount + "," + sOrg + "," + (total > 0 ? okCount * 1.0f / total : 0f);
                             lines.Add(s);
                             WriteAllLinesSafe(strCsvPath, lines);
                             StoreLinesMonthly(strCsvPath, lines); // ch:R13 同上：新建文件分支也刷新读缓存

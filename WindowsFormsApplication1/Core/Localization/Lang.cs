@@ -462,6 +462,7 @@ namespace WindowsFormsApplication1
                     case "comboBox6":
                     case "comboBox21":
                     case "comboBox22":
+                    case "cbOutputCountMode":
                         return true;
                 }
                 return false;

@@ -495,6 +495,68 @@ namespace WindowsFormsApplication1
             catch (Exception ex) { MsgErroeLog.WriteLog("输出方式选择失败:" + ex.Message); }
         }
 
+        // ch:v1.3.73 统计计数模式：单输出=每次拍照 1 个产品；双输出=每次拍照 2 个产品（Output/Output1 各自判 OK/NG）。
+        //   只影响统计（主界面检测数/OK/NG/合格率、月度 runlog1、CSV 记录），不改变 IO/通讯输出与存图判定。
+        private volatile int _outputCountMode = OutputCountMode.Single;
+        private bool _outputCountModeSyncing;
+        private Label labelOutputCountMode;
+        private ComboBox cbOutputCountMode;
+
+        // 动态创建统计模式控件（不改 Designer/resx）；在 Form1_Load 中 Lang.Attach(this) 之前调用
+        private void EnsureOutputCountModeUi()
+        {
+            if (cbOutputCountMode != null || tabPage5 == null)
+                return;
+            try
+            {
+                labelOutputCountMode = new Label();
+                labelOutputCountMode.AutoSize = true;
+                labelOutputCountMode.Location = new Point(6, 418);
+                labelOutputCountMode.Name = "labelOutputCountMode";
+                Lang.Set(labelOutputCountMode, "统计模式：");
+
+                cbOutputCountMode = new ComboBox();
+                cbOutputCountMode.DropDownStyle = ComboBoxStyle.DropDownList;
+                cbOutputCountMode.FormattingEnabled = true;
+                cbOutputCountMode.Location = new Point(77, 415);
+                cbOutputCountMode.Name = "cbOutputCountMode";
+                cbOutputCountMode.Size = new Size(160, 20);
+                cbOutputCountMode.Items.AddRange(new object[] { "单输出", "双输出" });
+                cbOutputCountMode.SelectedIndex = 0;
+                cbOutputCountMode.SelectedIndexChanged += cbOutputCountMode_SelectedIndexChanged;
+
+                tabPage5.Controls.Add(labelOutputCountMode);
+                tabPage5.Controls.Add(cbOutputCountMode);
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("统计模式控件初始化失败:" + ex.Message); }
+        }
+
+        private void ApplyOutputCountMode(int mode, bool persist)
+        {
+            mode = OutputCountMode.Normalize(mode);
+            _outputCountMode = mode;
+            try
+            {
+                _outputCountModeSyncing = true;
+                if (cbOutputCountMode != null && cbOutputCountMode.SelectedIndex != mode - 1)
+                    cbOutputCountMode.SelectedIndex = mode - 1;
+            }
+            catch (Exception ex) { MsgErroeLog.WriteLog("统计模式下拉同步失败:" + ex.Message); }
+            finally { _outputCountModeSyncing = false; }
+            if (persist)
+            {
+                try { canshuIni.WriteString("camera", "output_count_mode", mode.ToString()); }
+                catch (Exception ex) { MsgErroeLog.WriteLog("统计模式保存失败:" + ex.Message); }
+            }
+        }
+
+        private void cbOutputCountMode_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_outputCountModeSyncing) return;
+            try { ApplyOutputCountMode(cbOutputCountMode.SelectedIndex + 1, true); }
+            catch (Exception ex) { MsgErroeLog.WriteLog("统计模式选择失败:" + ex.Message); }
+        }
+
         // ch:R18 显示频率(上屏节拍)：numDisplayHz(输出方式右侧) 1..100Hz → 1000/Hz ms 回写 OcxMinIntervalMs，
         //   立即生效于 ScheduleOcxPaint 定时器与 KickOcxPaint 收口两处；只动显示刷新率，采集/检测/输出/封程限速(feng) 一律不碰
         private bool _displayHzSyncing;
@@ -2900,6 +2962,13 @@ namespace WindowsFormsApplication1
                     outModeIni = OutAuto;
                 ApplyOutputMode(outModeIni, false);
 
+                // ch:v1.3.73 读取统计计数模式；缺键/非法 → 单输出（保持升级前行为）
+                int outCountIni;
+                if (!int.TryParse(canshuIni.ReadString("camera", "output_count_mode", "").Replace("\0", ""), out outCountIni)
+                    || (outCountIni != OutputCountMode.Single && outCountIni != OutputCountMode.Dual))
+                    outCountIni = OutputCountMode.Single;
+                ApplyOutputCountMode(outCountIni, false);
+
                 // ch:R18 读取显示频率；键缺失/非法 → 15Hz(=66ms)，与升级前常量行为完全一致（零回归）
                 int hzIni;
                 if (!int.TryParse(canshuIni.ReadString("camera", "display_hz", "").Replace("\0", ""), out hzIni)
@@ -3315,6 +3384,7 @@ namespace WindowsFormsApplication1
         }
         private void Form1_Load(object sender, EventArgs e)
         {
+            EnsureOutputCountModeUi();
             // ch:v1.3.72 语言：Program 已按 code.ini [ui] language 初始化，这里同步语言下拉框并挂接主窗体，
             //   Form1_Load 后续设置的动态文案均通过 Lang.Set/SetF/T 按当前语言输出
             try
@@ -4913,6 +4983,13 @@ namespace WindowsFormsApplication1
                                 tempout2 = "Reject";
                                 cuowu1 = "NG";
                             }
+                            // ch:v1.3.73 统计计数快照：单输出每次拍照 1 个产品（仅 Output 判定）；双输出每次拍照 2 个产品
+                            //   （Output 与 Output1 各自 Accept 计 1 个 OK，非 Accept 计 1 个 NG，总数固定 +2）。
+                            //   IO/通讯输出与存图仍沿用原 tempout1/tempout2 逻辑，此处仅影响统计/月度/CSV。
+                            int outputCountMode = _outputCountMode;
+                            int okThisShot, ngThisShot;
+                            OutputCountMode.CountShot(outputCountMode, tempout1 == "Accept", tempout2 == "Accept", out okThisShot, out ngThisShot);
+                            int dailyOkFlag = ngThisShot == 0 ? 1 : 0; // CSV 一行：双输出两个产品全 OK 才记 OK，任一 NG 记 NG
                             // ch:P1-04 结果快照：检测线程一次性捕获通讯/曝光端子值；Task.Run 后台线程改用这些不可变快照，避免下一帧改写 ToolBlock 后串帧
                             // ch:P2-① 快照读取同样纳入 blockLock：与 block.Run / SetBlockInputSafe 串行，消除锁外读 Outputs
                             // ch:R13 输出方式互斥闸（配置窗 ComboBox）：outMode<0(自动) 不加锁，行为与改造前一致；
@@ -5215,45 +5292,47 @@ namespace WindowsFormsApplication1
                             //   temptime 恒为空串，cuntu_fangfa 解析必抛异常被吞，表现为"配了存图但一张都没有"
                             temptime = DateTime.Now.ToString("HH:mm:ss");
                             #region 总数计算
+                            // ch:v1.3.73 双输出每次拍照总数 +2，单输出 +1
+                            int productsThisShot = okThisShot + ngThisShot;
                             switch (myjob.path_number)
                             {
                                 case "1":
                                     myjob1.trriger = 0;
-                                    myjob1.sum++;
+                                    myjob1.sum += productsThisShot;
 
                                     break;
                                 case "2":
                                     myjob2.trriger = 0;
-                                    myjob2.sum++;
+                                    myjob2.sum += productsThisShot;
                                     break;
                                 case "3":
                                     myjob3.trriger = 0;
-                                    myjob3.sum++;
+                                    myjob3.sum += productsThisShot;
 
                                     break;
                                 case "4":
                                     myjob4.trriger = 0;
-                                    myjob4.sum++;
+                                    myjob4.sum += productsThisShot;
                                     //myjob.sum++;
                                     break;
                                 case "5":
                                     myjob5.trriger = 0;
-                                    myjob5.sum++;
+                                    myjob5.sum += productsThisShot;
                                     // myjob.sum++;
                                     break;
                                 case "6":
                                     myjob6.trriger = 0;
-                                    myjob6.sum++;
+                                    myjob6.sum += productsThisShot;
                                     // myjob.sum++;
                                     break;
                                 case "7":
                                     myjob7.trriger = 0;
-                                    myjob7.sum++;
+                                    myjob7.sum += productsThisShot;
                                     // myjob.sum++;
                                     break;
                                 case "8":
                                     myjob8.trriger = 0;
-                                    myjob8.sum++;
+                                    myjob8.sum += productsThisShot;
                                     // myjob.sum++;
                                     break;
                             }
@@ -5270,49 +5349,41 @@ namespace WindowsFormsApplication1
                                 {
 
 
-                                    if (tempout1 == "Accept") // ch:P1-04 用检测线程快照 tempout1（故障帧=Reject 不计 OK）
+                                    // ch:v1.3.73 按本帧计数快照累加：单输出 0/1；双输出 0~2（Output/Output1 各自独立判 OK/NG）
+                                    if (okThisShot > 0)
                                     {
                                         #region 合格数计算
                                         switch (myjob.path_number)
                                         {
                                             case "1":
-                                                System.Threading.Interlocked.Increment(ref myjob1.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                // myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob1.oksum, okThisShot); // ch:R43 P2-1 原子累加防丢计数
                                                 break;
                                             case "2":
-                                                System.Threading.Interlocked.Increment(ref myjob2.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                //myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob2.oksum, okThisShot);
                                                 break;
                                             case "3":
-                                                System.Threading.Interlocked.Increment(ref myjob3.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                //  myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob3.oksum, okThisShot);
                                                 break;
                                             case "4":
-                                                System.Threading.Interlocked.Increment(ref myjob4.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                // myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob4.oksum, okThisShot);
                                                 break;
                                             case "5":
-                                                System.Threading.Interlocked.Increment(ref myjob5.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                // myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob5.oksum, okThisShot);
                                                 break;
                                             case "6":
-                                                System.Threading.Interlocked.Increment(ref myjob6.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                // myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob6.oksum, okThisShot);
                                                 break;
                                             case "7":
-                                                System.Threading.Interlocked.Increment(ref myjob7.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                //  myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob7.oksum, okThisShot);
                                                 break;
                                             case "8":
-                                                System.Threading.Interlocked.Increment(ref myjob8.oksum); // ch:R43 P2-1 原 ++ 在线程池并发任务中丢计数
-                                                // myjob.oksum++;
+                                                System.Threading.Interlocked.Add(ref myjob8.oksum, okThisShot);
                                                 break;
                                         }
                                         // label_10++;                                                   
                                         #endregion
-
                                     }
-                                    else
+                                    if (ngThisShot > 0)
                                     {
                                         if (yunxing)
                                         {
@@ -5392,25 +5463,14 @@ namespace WindowsFormsApplication1
                                                 bool monthCounted = false; // ch:R10-1 月计数是否已落账，回退路径据此防双计
                                                 try
                                                 {
-                                                    if (tempout1 == "Accept")
+                                                    // ch:v1.3.73 月度 runlog1 按产品数落账（单输出 1 个、双输出 2 个，OK/NG 分别累加）；
+                                                    //   CSV runlog2 仍保持每次拍照一行，双输出两个产品全 OK 才记 OK，否则记 NG
+                                                    runlog1(okThisShot, ngThisShot, myjob.path_number);
+                                                    monthCounted = true;
+                                                    if (csvLine.Contains(","))
                                                     {
-                                                        runlog1(1, 0, myjob.path_number);
-                                                        monthCounted = true;
-                                                        if (csvLine.Contains(","))
-                                                        {
-                                                            csvLine = csvLine.Remove(csvLine.Length - 1, 1);
-                                                            runlog2(csvLine, csvLine, myjob.path_number, 1, myjob.biaotou);
-                                                        }
-                                                    }
-                                                    else
-                                                    {
-                                                        runlog1(0, 1, myjob.path_number);
-                                                        monthCounted = true;
-                                                        if (csvLine.Contains(","))
-                                                        {
-                                                            csvLine = csvLine.Remove(csvLine.Length - 1, 1);
-                                                            runlog2(csvLine, csvLine, myjob.path_number, 0, myjob.biaotou);
-                                                        }
+                                                        csvLine = csvLine.Remove(csvLine.Length - 1, 1);
+                                                        runlog2(csvLine, csvLine, myjob.path_number, dailyOkFlag, myjob.biaotou);
                                                     }
                                                 }
                                                 catch (Exception ex)
@@ -5421,18 +5481,9 @@ namespace WindowsFormsApplication1
                                                         // ch:R10-1 建目录/表头改用本相机 myjob.path_number/biaotou（原硬编码 myjob1，相机2~8 记录失败时数据被建到相机1目录）
                                                         runLog.CreateDirectoryCsvPath(myjob.path_number);
                                                         runLog.CreateCsvPath(myjob.path_number, myjob.biaotou);
-                                                        if (tempout1 == "Accept")
-                                                        {
-                                                            if (!monthCounted) runlog1(1, 0, myjob.path_number); // ch:R10-1 主路径已计数则不重复
-                                                            if (csvLine.Contains(","))
-                                                                runlog2(csvLine, csvLine, myjob.path_number, 1, myjob.biaotou);
-                                                        }
-                                                        else
-                                                        {
-                                                            if (!monthCounted) runlog1(0, 1, myjob.path_number);
-                                                            if (csvLine.Contains(","))
-                                                                runlog2(csvLine, csvLine, myjob.path_number, 0, myjob.biaotou);
-                                                        }
+                                                        if (!monthCounted) runlog1(okThisShot, ngThisShot, myjob.path_number); // ch:R10-1 主路径已计数则不重复
+                                                        if (csvLine.Contains(","))
+                                                            runlog2(csvLine, csvLine, myjob.path_number, dailyOkFlag, myjob.biaotou);
                                                     }
                                                     catch (Exception ex2) { MsgErroeLog.WriteLog("异常:" + ex2.Message); }
                                                 };
@@ -6092,12 +6143,11 @@ namespace WindowsFormsApplication1
         private object lockern = new object();
         private object locker1ng = new object();
 
-        private void runlog1(int a, int b, string path)
+        private void runlog1(int okCount, int ngCount, string path)
         {
             lock (locker)
             {
-                runLog.WriteDate(a, b, path);
-
+                runLog.WriteDate(okCount, ngCount, path);
             }
         }
 

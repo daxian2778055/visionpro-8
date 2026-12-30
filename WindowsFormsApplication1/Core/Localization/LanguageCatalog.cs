@@ -510,6 +510,9 @@ namespace WindowsFormsApplication1
             Add(m, "删除选中行", "Delete selected row");
             Add(m, "选择 vpp…", "Select vpp...");
             Add(m, "保存方案表到配置", "Save scheme table to config");
+            Add(m, "统计模式：", "Statistics mode:");
+            Add(m, "单输出", "Single output");
+            Add(m, "双输出", "Dual output");
             Add(m, "奇", "Odd");
             Add(m, "偶", "Even");
             Add(m, "宿主窗体未接保存逻辑。", "The host form has no save handler.");
